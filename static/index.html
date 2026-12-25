@@ -811,10 +811,7 @@
         <section class="card">
           <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
             <h2 style="margin: 0;">Your Ledger Summary</h2>
-            <div class="row">
-              <button class="secondary" onclick="signOut()">Sign Out</button>
-              <button class="danger" onclick="deleteAllData()">Delete All Data</button>
-            </div>
+            <button class="secondary" onclick="signOut()">Sign Out</button>
           </div>
           <div class="ledger-strip">
             <div class="ledger-metric">
@@ -852,10 +849,7 @@
           <div id="pref-status" class="status-line"></div>
 
           <div class="sub-section">
-            <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
-              <h3 style="margin: 0;">Learned Patterns</h3>
-              <button class="danger" onclick="resetPatterns(this)">Reset Patterns</button>
-            </div>
+            <h3 style="margin: 0 0 8px;">Learned Patterns</h3>
             <div id="patterns-list" class="muted">No learned patterns yet.</div>
           </div>
 
@@ -875,6 +869,17 @@
               </div>
             </div>
             <div id="merge-status" class="status-line"></div>
+          </div>
+        </section>
+
+        <section class="card" style="margin-top: 24px; border-color: rgba(200, 48, 58, 0.4);">
+          <h2>Danger Zone</h2>
+          <p class="muted" style="margin: 0 0 14px;">
+            Permanent actions. Both require confirmation before erasing your data.
+          </p>
+          <div class="row">
+            <button class="danger" onclick="resetPatterns(this)">Reset All Learned Patterns</button>
+            <button class="danger" onclick="deleteAllData()">Delete All Data</button>
           </div>
         </section>
       </div>
@@ -1459,7 +1464,9 @@
     }
 
     async function deleteAllData() {
-      if (!confirm("Delete all your bills, verdicts, and rules?")) return;
+      if (!confirm("Delete all your bills, verdicts, rules, and patterns?")) return;
+      const check = prompt("Type DELETE to permanently erase all your data:");
+      if (check !== "DELETE") return;
       await fetch("/data", { method: "DELETE", headers: authHeaders(false) });
       currentBill = null;
       document.getElementById("bill-compare-card").classList.add("hidden");
@@ -1584,6 +1591,9 @@
     }
 
     async function resetPatterns(btn) {
+      if (!confirm("Reset all learned patterns?")) return;
+      const check = prompt("Type RESET to confirm clearing all learned patterns:");
+      if (check !== "RESET") return;
       await withBusy(btn, async () => {
         await fetch("/patterns", { method: "DELETE", headers: authHeaders(false) });
         await loadPatterns();
