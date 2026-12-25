@@ -301,3 +301,95 @@ def test_quick_expense_and_monthly_grocery_comparison(tmp_path, monkeypatch) -> 
         assert [i["name"] for i in cmp_inline["extra_items"]] == ["Imported Cheese"]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_bill_list_get_and_patch_items(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "patch.db"))
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+
+    try:
+        b1 = client.post("/bills", data={"replay_id": "demo_bill_1"}).json()
+        bill_id = b1["id"]
+
+        listed = client.get("/bills").json()["bills"]
+        assert len(listed) == 1
+        assert listed[0]["id"] == bill_id
+
+        fetched = client.get(f"/bills/{bill_id}").json()
+        assert fetched["merchant"] == b1["merchant"]
+
+        patch_resp = client.patch(
+            f"/bills/{bill_id}/items",
+            json={
+                "time": "22:45",
+                "fees": 20.0,
+                "taxes": 30.0,
+                "discount": 10.0,
+                "printed_total": 529.0,
+                "items": [
+                    {
+                        "id": it["id"],
+                        "name": it["name"],
+                        "quantity": it["quantity"],
+                        "amount": it["amount"],
+                        "category": it["category"],
+                    }
+                    for it in b1["items"]
+                ],
+            },
+        )
+        assert patch_resp.status_code == 200
+        patched = patch_resp.json()
+        assert patched["time"] == "22:45"
+        assert patched["computed_total"] == 529.0
+        assert patched["difference"] == 0.0
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_bill_list_get_and_patch_items(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "patch.db"))
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+
+    try:
+        b1 = client.post("/bills", data={"replay_id": "demo_bill_1"}).json()
+        bill_id = b1["id"]
+
+        listed = client.get("/bills").json()["bills"]
+        assert len(listed) == 1
+        assert listed[0]["id"] == bill_id
+
+        fetched = client.get(f"/bills/{bill_id}").json()
+        assert fetched["merchant"] == b1["merchant"]
+
+        patch_resp = client.patch(
+            f"/bills/{bill_id}/items",
+            json={
+                "time": "22:45",
+                "fees": 20.0,
+                "taxes": 30.0,
+                "discount": 10.0,
+                "printed_total": 529.0,
+                "items": [
+                    {
+                        "id": it["id"],
+                        "name": it["name"],
+                        "quantity": it["quantity"],
+                        "amount": it["amount"],
+                        "category": it["category"],
+                    }
+                    for it in b1["items"]
+                ],
+            },
+        )
+        assert patch_resp.status_code == 200
+        patched = patch_resp.json()
+        assert patched["time"] == "22:45"
+        assert patched["computed_total"] == 529.0
+        assert patched["difference"] == 0.0
+    finally:
+        app.dependency_overrides.clear()
