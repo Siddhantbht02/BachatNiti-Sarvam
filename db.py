@@ -20,7 +20,7 @@ def get_db_path() -> Path:
 
 @contextmanager
 def get_conn() -> Iterator[sqlite3.Connection]:
-    conn = sqlite3.connect(str(get_db_path()), check_same_thread=False)
+    conn = sqlite3.connect(str(get_db_path()), timeout=5.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     try:
@@ -33,6 +33,7 @@ def get_conn() -> Iterator[sqlite3.Connection]:
 def init_db() -> None:
     """Create tables if they do not exist."""
     with get_conn() as conn:
+        conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS bills (
