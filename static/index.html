@@ -811,7 +811,10 @@
         <section class="card">
           <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
             <h2 style="margin: 0;">Your Ledger Summary</h2>
-            <button class="secondary" onclick="signOut()">Sign Out</button>
+            <div class="row">
+              <button class="secondary" onclick="seedSampleData(this)">Load Sample Data</button>
+              <button class="secondary" onclick="signOut()">Sign Out</button>
+            </div>
           </div>
           <div class="ledger-strip">
             <div class="ledger-metric">
@@ -1794,7 +1797,8 @@
       // 1. Daily Spend SVG Bar Graph
       const barBox = document.getElementById("daily-bar-chart");
       if (!st.daily.length) {
-        barBox.innerHTML = `<div class="muted">No spend recorded this month yet.</div>`;
+        barBox.innerHTML = `<div class="muted" style="margin-bottom:8px;">No spend recorded this month yet.</div>` +
+          `<button type="button" class="secondary" onclick="seedSampleData(this)">Load Sample Data</button>`;
       } else {
         const maxAmt = Math.max(...st.daily.map(d => d.amount), 1);
         const w = 280;
@@ -1838,6 +1842,20 @@
           </div>`;
         }).join("");
       }
+    }
+
+    async function seedSampleData(btn) {
+      await withBusy(btn, async () => {
+        const res = await fetch("/demo/seed", { method: "POST", headers: authHeaders(false) });
+        if (res.ok) {
+          await loadSummary();
+          await loadMonthlyStats();
+          await loadNamedBills();
+          await loadRecentBills();
+          await loadPendingReviews();
+          await loadPatterns();
+        }
+      });
     }
 
     async function loadRecentBills() {

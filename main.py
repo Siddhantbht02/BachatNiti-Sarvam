@@ -780,6 +780,190 @@ async def monthly_stats(
     return get_monthly_stats(str(user["id"]), target_month)
 
 
+@app.post("/demo/seed")
+async def seed_sample_data(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    """Seed realistic sample bills, pending reviews, rules, and learned patterns for previewing."""
+    user_id = str(user["id"])
+    ym = datetime.now(timezone.utc).strftime("%Y-%m")
+
+    sample_bills = [
+        {
+            "merchant": "FreshMart Grocery",
+            "bill_type": "grocery",
+            "date": f"{ym}-05",
+            "time": "18:20",
+            "fees": 0.0,
+            "taxes": 0.0,
+            "discount": 0.0,
+            "printed_total": 1240.0,
+            "items": [
+                {"name": "Basmati Rice 5kg", "quantity": 1, "amount": 620.0, "category": "grocery", "bucket": "Essential", "review_status": "none"},
+                {"name": "Milk & Curd", "quantity": 2, "amount": 240.0, "category": "grocery", "bucket": "Essential", "review_status": "none"},
+                {"name": "Fresh Vegetables", "quantity": 1, "amount": 380.0, "category": "grocery", "bucket": "Essential", "review_status": "none"},
+            ],
+            "save_name": "Monthly Grocery",
+        },
+        {
+            "merchant": "Nawab Biryani House (Swiggy)",
+            "bill_type": "food_delivery",
+            "date": f"{ym}-14",
+            "time": "23:10",
+            "fees": 39.0,
+            "taxes": 43.0,
+            "discount": 0.0,
+            "printed_total": 571.0,
+            "items": [
+                {"name": "Hyderabadi Chicken Biryani", "quantity": 1, "amount": 280.0, "category": "meal", "bucket": "Essential", "review_status": "none"},
+                {"name": "Belgian Chocolate Brownie", "quantity": 1, "amount": 149.0, "category": "dessert", "bucket": "Impulsive", "review_status": "pending_review", "flagged": True, "priority": 0.88},
+                {"name": "Masala Cola 300ml", "quantity": 1, "amount": 60.0, "category": "beverage", "bucket": "Impulsive", "review_status": "pending_review", "flagged": True, "priority": 0.72},
+            ],
+        },
+        {
+            "merchant": "Urban Threads",
+            "bill_type": "shopping",
+            "date": f"{ym}-22",
+            "time": "16:40",
+            "fees": 0.0,
+            "taxes": 0.0,
+            "discount": 0.0,
+            "printed_total": 899.0,
+            "items": [
+                {"name": "Linen Overshirt", "quantity": 1, "amount": 899.0, "category": "shopping", "bucket": "Luxury", "review_status": "pending_review", "flagged": True, "priority": 0.81},
+            ],
+        },
+    ]
+
+    created_ids = []
+    for sb in sample_bills:
+        totals = compute_bill_totals(sb["items"], sb["fees"], sb["taxes"], sb["discount"], sb["printed_total"])
+        bid = create_bill(
+            user_id=user_id,
+            merchant=sb["merchant"],
+            bill_type=sb["bill_type"],
+            date=sb["date"],
+            time=sb["time"],
+            fees=sb["fees"],
+            taxes=sb["taxes"],
+            discount=sb["discount"],
+            printed_total=sb["printed_total"],
+            computed_total=totals["computed_total"],
+            difference=totals["difference"],
+            items=sb["items"],
+            triage_source="prism",
+            is_replay=True,
+            searchable_name=build_searchable_name(sb["date"], sb["merchant"], sb["bill_type"], totals["computed_total"]),
+        )
+        if sb.get("save_name"):
+            save_bill_name(bid, user_id, sb["save_name"])
+        created_ids.append(bid)
+
+    create_rule(
+        user_id=user_id,
+        source_verdict_id=None,
+        bill_type="food_delivery",
+        category="dessert",
+        reason="Fatigue",
+        condition="No add-ons of this kind after 10 pm",
+        time_window="22:00-05:00",
+        amount=149.0,
+        status="active",
+    )
+    record_learned_pattern(user_id, "Belgian Chocolate Brownie", "dessert", "Impulsive", "Fatigue")
+    return {"seeded_bills": created_ids}
+
+
+@app.post("/demo/seed")
+async def seed_sample_data(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    """Seed realistic sample bills, pending reviews, rules, and learned patterns for previewing."""
+    user_id = str(user["id"])
+    ym = datetime.now(timezone.utc).strftime("%Y-%m")
+
+    sample_bills = [
+        {
+            "merchant": "FreshMart Grocery",
+            "bill_type": "grocery",
+            "date": f"{ym}-05",
+            "time": "18:20",
+            "fees": 0.0,
+            "taxes": 0.0,
+            "discount": 0.0,
+            "printed_total": 1240.0,
+            "items": [
+                {"name": "Basmati Rice 5kg", "quantity": 1, "amount": 620.0, "category": "grocery", "bucket": "Essential", "review_status": "none"},
+                {"name": "Milk & Curd", "quantity": 2, "amount": 240.0, "category": "grocery", "bucket": "Essential", "review_status": "none"},
+                {"name": "Fresh Vegetables", "quantity": 1, "amount": 380.0, "category": "grocery", "bucket": "Essential", "review_status": "none"},
+            ],
+            "save_name": "Monthly Grocery",
+        },
+        {
+            "merchant": "Nawab Biryani House (Swiggy)",
+            "bill_type": "food_delivery",
+            "date": f"{ym}-14",
+            "time": "23:10",
+            "fees": 39.0,
+            "taxes": 43.0,
+            "discount": 0.0,
+            "printed_total": 571.0,
+            "items": [
+                {"name": "Hyderabadi Chicken Biryani", "quantity": 1, "amount": 280.0, "category": "meal", "bucket": "Essential", "review_status": "none"},
+                {"name": "Belgian Chocolate Brownie", "quantity": 1, "amount": 149.0, "category": "dessert", "bucket": "Impulsive", "review_status": "pending_review", "flagged": True, "priority": 0.88},
+                {"name": "Masala Cola 300ml", "quantity": 1, "amount": 60.0, "category": "beverage", "bucket": "Impulsive", "review_status": "pending_review", "flagged": True, "priority": 0.72},
+            ],
+        },
+        {
+            "merchant": "Urban Threads",
+            "bill_type": "shopping",
+            "date": f"{ym}-22",
+            "time": "16:40",
+            "fees": 0.0,
+            "taxes": 0.0,
+            "discount": 0.0,
+            "printed_total": 899.0,
+            "items": [
+                {"name": "Linen Overshirt", "quantity": 1, "amount": 899.0, "category": "shopping", "bucket": "Luxury", "review_status": "pending_review", "flagged": True, "priority": 0.81},
+            ],
+        },
+    ]
+
+    created_ids = []
+    for sb in sample_bills:
+        totals = compute_bill_totals(sb["items"], sb["fees"], sb["taxes"], sb["discount"], sb["printed_total"])
+        bid = create_bill(
+            user_id=user_id,
+            merchant=sb["merchant"],
+            bill_type=sb["bill_type"],
+            date=sb["date"],
+            time=sb["time"],
+            fees=sb["fees"],
+            taxes=sb["taxes"],
+            discount=sb["discount"],
+            printed_total=sb["printed_total"],
+            computed_total=totals["computed_total"],
+            difference=totals["difference"],
+            items=sb["items"],
+            triage_source="prism",
+            is_replay=True,
+            searchable_name=build_searchable_name(sb["date"], sb["merchant"], sb["bill_type"], totals["computed_total"]),
+        )
+        if sb.get("save_name"):
+            save_bill_name(bid, user_id, sb["save_name"])
+        created_ids.append(bid)
+
+    create_rule(
+        user_id=user_id,
+        source_verdict_id=None,
+        bill_type="food_delivery",
+        category="dessert",
+        reason="Fatigue",
+        condition="No add-ons of this kind after 10 pm",
+        time_window="22:00-05:00",
+        amount=149.0,
+        status="active",
+    )
+    record_learned_pattern(user_id, "Belgian Chocolate Brownie", "dessert", "Impulsive", "Fatigue")
+    return {"seeded_bills": created_ids}
+
+
 @app.delete("/data")
 async def delete_all_user_data(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, str]:
     delete_user_data(str(user["id"]))

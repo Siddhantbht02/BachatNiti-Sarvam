@@ -564,6 +564,21 @@ def test_phase5_merge_unmerge_unit_price_diff_and_patterns(tmp_path, monkeypatch
         app.dependency_overrides.clear()
 
 
+def test_demo_seed_populates_stats_and_reviews(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "seed.db"))
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+    try:
+        r = client.post("/demo/seed")
+        assert r.status_code == 200
+        assert len(r.json()["seeded_bills"]) == 3
+        assert client.get("/reviews/pending").json()["pending_count"] == 3
+        assert client.get("/stats/monthly").json()["bill_count"] == 3
+        assert len(client.get("/patterns").json()["patterns"]) == 1
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_bill_list_get_and_patch_items(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "patch.db"))
     monkeypatch.delenv("SARVAM_API_KEY", raising=False)
@@ -821,5 +836,20 @@ def test_phase5_merge_unmerge_unit_price_diff_and_patterns(tmp_path, monkeypatch
         assert ms["total_spend"] == 260.0
         assert len(ms["daily"]) == 2
         assert ms["by_category"][0]["category"] == "grocery"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_demo_seed_populates_stats_and_reviews(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "seed.db"))
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+    try:
+        r = client.post("/demo/seed")
+        assert r.status_code == 200
+        assert len(r.json()["seeded_bills"]) == 3
+        assert client.get("/reviews/pending").json()["pending_count"] == 3
+        assert client.get("/stats/monthly").json()["bill_count"] == 3
+        assert len(client.get("/patterns").json()["patterns"]) == 1
     finally:
         app.dependency_overrides.clear()
