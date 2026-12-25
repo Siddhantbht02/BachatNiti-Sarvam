@@ -917,7 +917,6 @@
               <h2 style="margin: 0;" id="prof-summary-name">Your Profile</h2>
               <div class="muted" id="prof-summary-age">Age: Not set</div>
             </div>
-            <span class="badge ok" id="prof-summary-nick">Balanced Spender</span>
           </div>
           <div class="grid-form" style="margin-bottom: 10px;">
             <div>
@@ -927,10 +926,6 @@
             <div>
               <label for="prof-age">Age</label>
               <input id="prof-age" type="number" min="1" max="120" placeholder="e.g. 24" />
-            </div>
-            <div>
-              <label for="prof-nickname">Spending Nickname (blank = auto)</label>
-              <input id="prof-nickname" placeholder="Auto from spending habits" />
             </div>
           </div>
           <div class="row" style="justify-content: space-between;">
@@ -1624,13 +1619,10 @@
       document.getElementById("pref-time").value = data.preferences.review_time;
       const pName = data.preferences.display_name || "";
       const pAge = data.preferences.age;
-      const pNick = data.preferences.spending_nickname || data.preferences.auto_nickname || "Balanced Spender";
       document.getElementById("prof-name").value = pName;
       document.getElementById("prof-age").value = pAge != null ? pAge : "";
-      document.getElementById("prof-nickname").value = pNick === data.preferences.auto_nickname ? "" : pNick;
       document.getElementById("prof-summary-name").textContent = pName || "Your Profile";
       document.getElementById("prof-summary-age").textContent = pAge != null ? `Age: ${pAge}` : "Age: Not set";
-      document.getElementById("prof-summary-nick").textContent = pNick;
       document.getElementById("m-pending").textContent = data.pending_count;
       const revCount = document.getElementById("reviews-count");
       revCount.textContent = data.pending_count;
@@ -1717,7 +1709,6 @@
             review_frequency: "daily",
             display_name: document.getElementById("prof-name").value.trim(),
             age: ageRaw ? Number(ageRaw) : null,
-            spending_nickname: document.getElementById("prof-nickname").value.trim(),
           }),
         });
         const st = document.getElementById("prof-status");
