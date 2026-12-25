@@ -805,12 +805,31 @@ def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
             """,
             (user_id, month),
         ).fetchall()
+        bill_details_rows = conn.execute(
+            """
+            SELECT b.id, b.merchant, b.time, b.computed_total,
+                   COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) AS day
+            FROM bills b
+            WHERE b.user_id = ? AND b.month = ?
+            ORDER BY day ASC, b.id ASC
+            """,
+            (user_id, month),
+        ).fetchall()
+        bills_by_day: dict[str, list[dict[str, Any]]] = {}
+        for br in bill_details_rows:
+            item_rows = conn.execute(
+                "SELECT id, name, quantity, amount, category, bucket FROM bill_items WHERE bill_id = ? ORDER BY id ASC",
+                (br["id"],),
+            ).fetchall()
+            entry = {**dict(br), "items": [dict(ir) for ir in item_rows]}
+            bills_by_day.setdefault(br["day"], []).append(entry)
     return {
         "month": month,
         "bill_count": int(bill_row["bill_count"]),
         "total_spend": round(float(bill_row["total_spend"]), 2),
         "daily": [{"day": r["day"], "amount": round(float(r["amount"]), 2)} for r in daily_rows],
         "by_category": [{"category": r["category"], "amount": round(float(r["amount"]), 2)} for r in cat_rows],
+        "bills_by_day": bills_by_day,
     }
 
 
@@ -846,12 +865,31 @@ def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
             """,
             (user_id, month),
         ).fetchall()
+        bill_details_rows = conn.execute(
+            """
+            SELECT b.id, b.merchant, b.time, b.computed_total,
+                   COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) AS day
+            FROM bills b
+            WHERE b.user_id = ? AND b.month = ?
+            ORDER BY day ASC, b.id ASC
+            """,
+            (user_id, month),
+        ).fetchall()
+        bills_by_day: dict[str, list[dict[str, Any]]] = {}
+        for br in bill_details_rows:
+            item_rows = conn.execute(
+                "SELECT id, name, quantity, amount, category, bucket FROM bill_items WHERE bill_id = ? ORDER BY id ASC",
+                (br["id"],),
+            ).fetchall()
+            entry = {**dict(br), "items": [dict(ir) for ir in item_rows]}
+            bills_by_day.setdefault(br["day"], []).append(entry)
     return {
         "month": month,
         "bill_count": int(bill_row["bill_count"]),
         "total_spend": round(float(bill_row["total_spend"]), 2),
         "daily": [{"day": r["day"], "amount": round(float(r["amount"]), 2)} for r in daily_rows],
         "by_category": [{"category": r["category"], "amount": round(float(r["amount"]), 2)} for r in cat_rows],
+        "bills_by_day": bills_by_day,
     }
 
 

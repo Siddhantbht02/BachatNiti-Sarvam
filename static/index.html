@@ -602,6 +602,72 @@
       flex-shrink: 0;
     }
 
+    /* Calendar Heatmap */
+    .cal-weekdays {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 4px;
+      margin-bottom: 4px;
+      text-align: center;
+      font-size: 0.7rem;
+      color: var(--muted);
+    }
+
+    .cal-grid {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+      gap: 4px;
+    }
+
+    .cal-cell {
+      min-height: 36px;
+      padding: 4px 2px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 0.76rem;
+      font-variant-numeric: tabular-nums;
+      cursor: pointer;
+    }
+
+    .cal-cell.empty {
+      border-color: transparent;
+      background: transparent;
+      cursor: default;
+    }
+
+    .cal-cell.selected {
+      outline: 2px solid var(--text);
+      outline-offset: 1px;
+    }
+
+    .cal-scale {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+
+    .cal-scale-bar {
+      flex: 1;
+      height: 6px;
+      background: linear-gradient(90deg, #2563eb, #9333ea, #c8303a);
+      border: 1px solid var(--border);
+    }
+
+    .day-expenses-box {
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 0.84rem;
+    }
+
     @media (max-width: 640px) {
       .charts-grid { grid-template-columns: 1fr; }
     }
@@ -686,8 +752,9 @@
 
           <div class="charts-grid">
             <div class="chart-box">
-              <div class="chart-title">Daily Spend Graph</div>
+              <div class="chart-title">Daily Spend Calendar</div>
               <div id="daily-bar-chart" class="muted">No spend recorded this month yet.</div>
+              <div id="day-expenses-box" class="day-expenses-box hidden"></div>
             </div>
             <div class="chart-box">
               <div class="chart-title">Categories Pie Chart</div>
@@ -1787,33 +1854,87 @@
     }
 
     const PIE_COLORS = ["#c8303a", "#faf8f9", "#8c93a0", "#5b6270", "#d97706", "#22c55e", "#38bdf8", "#a855f7"];
+    let cachedMonthlyStats = null;
+    let selectedCalDay = "";
+
+    function heatColorForRatio(ratio) {
+      // Interpolate blue (#2563eb = 37,99,235) -> red (#c8303a = 200,48,58)
+      const r = Math.round(37 + (200 - 37) * ratio);
+      const g = Math.round(99 + (48 - 99) * ratio);
+      const b = Math.round(235 + (58 - 235) * ratio);
+      return `rgb(${r}, ${g}, ${b})`;
+    }
+
+    function selectCalendarDay(dayStr) {
+      selectedCalDay = dayStr;
+      document.querySelectorAll(".cal-cell[data-day]").forEach(el => {
+        el.classList.toggle("selected", el.dataset.day === dayStr);
+      });
+      const box = document.getElementById("day-expenses-box");
+      if (!cachedMonthlyStats || !dayStr) {
+        box.classList.add("hidden");
+        return;
+      }
+      const dayBills = (cachedMonthlyStats.bills_by_day && cachedMonthlyStats.bills_by_day[dayStr]) || [];
+      box.classList.remove("hidden");
+      if (!dayBills.length) {
+        box.innerHTML = `<div class="muted">No expenses on ${escHtml(dayStr)}.</div>`;
+        return;
+      }
+      box.innerHTML = `<div style="font-weight:600; margin-bottom:6px;">Expenses on ${escHtml(dayStr)}</div>` +
+        dayBills.map(b => `
+          <div style="padding:6px 0; border-top:1px solid var(--border);">
+            <div class="row" style="justify-content:space-between;">
+              <strong>${escHtml(b.merchant)}</strong>
+              <span style="font-variant-numeric:tabular-nums;">₹${b.computed_total}</span>
+            </div>
+            <div class="muted">${(b.items || []).map(i => `${escHtml(i.name)} (₹${i.amount} · ${escHtml(i.category)})`).join(", ")}</div>
+          </div>
+        `).join("");
+    }
 
     async function loadMonthlyStats() {
       const currentMonth = new Date().toISOString().slice(0, 7);
       const res = await fetch(`/stats/monthly?month=${encodeURIComponent(currentMonth)}`, { headers: authHeaders(false) });
       if (!res.ok) return;
       const st = await res.json();
+      cachedMonthlyStats = st;
 
-      // 1. Daily Spend SVG Bar Graph
+      // 1. Daily Spend Calendar Heatmap (Low = Blue, High = Red)
       const barBox = document.getElementById("daily-bar-chart");
+      const dayBox = document.getElementById("day-expenses-box");
       if (!st.daily.length) {
         barBox.innerHTML = `<div class="muted" style="margin-bottom:8px;">No spend recorded this month yet.</div>` +
           `<button type="button" class="secondary" onclick="seedSampleData(this)">Load Sample Data</button>`;
+        dayBox.classList.add("hidden");
       } else {
-        const maxAmt = Math.max(...st.daily.map(d => d.amount), 1);
-        const w = 280;
-        const h = 92;
-        const barW = Math.max(12, Math.floor((w - 16) / st.daily.length) - 6);
-        const bars = st.daily.map((d, i) => {
-          const bh = Math.max(6, Math.round((d.amount / maxAmt) * 64));
-          const x = 8 + i * (barW + 6);
-          const y = 72 - bh;
-          const fill = d.amount === maxAmt ? "#c8303a" : "#e5e5e4";
-          const label = d.day.slice(8, 10) || d.day;
-          return `<rect x="${x}" y="${y}" width="${barW}" height="${bh}" fill="${fill}"></rect>` +
-            `<text x="${x + barW / 2}" y="87" fill="#d6d6d5" font-size="9" text-anchor="middle">${escHtml(label)}</text>`;
-        }).join("");
-        barBox.innerHTML = `<svg viewBox="0 0 ${w} ${h}" style="width:100%; height:104px; display:block;" role="img" aria-label="Daily spend bar graph">${bars}</svg>`;
+        const [yr, mo] = currentMonth.split("-").map(Number);
+        const daysInMonth = new Date(yr, mo, 0).getDate();
+        const firstDow = new Date(yr, mo - 1, 1).getDay();
+        const dailyMap = Object.fromEntries(st.daily.map(d => [d.day, d.amount]));
+        const amounts = st.daily.map(d => d.amount);
+        const minAmt = Math.min(...amounts);
+        const maxAmt = Math.max(...amounts, 1);
+
+        let cells = Array(firstDow).fill(`<div class="cal-cell empty"></div>`).join("");
+        for (let d = 1; d <= daysInMonth; d++) {
+          const dayStr = `${currentMonth}-${String(d).padStart(2, "0")}`;
+          const amt = dailyMap[dayStr] || 0;
+          let bgStyle = "";
+          if (amt > 0) {
+            const ratio = maxAmt === minAmt ? 0.5 : (amt - minAmt) / (maxAmt - minAmt);
+            bgStyle = `background:${heatColorForRatio(ratio)}; border-color:rgba(255,255,255,0.22);`;
+          }
+          cells += `<button type="button" class="cal-cell" data-day="${dayStr}" style="${bgStyle}" onclick="selectCalendarDay('${dayStr}')" title="${dayStr}: ₹${amt}"><span>${d}</span></button>`;
+        }
+
+        barBox.innerHTML = `
+          <div class="cal-weekdays"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div>
+          <div class="cal-grid">${cells}</div>
+          <div class="cal-scale"><span>Low</span><div class="cal-scale-bar"></div><span>High</span></div>
+        `;
+        const defaultDay = selectedCalDay && dailyMap[selectedCalDay] ? selectedCalDay : st.daily[st.daily.length - 1].day;
+        selectCalendarDay(defaultDay);
       }
 
       // 2. Category Pie Chart + Legend
