@@ -118,9 +118,12 @@
 
     .header-card {
       padding: 16px 20px;
+      padding-top: max(16px, env(safe-area-inset-top));
       position: sticky;
-      top: max(8px, env(safe-area-inset-top));
+      top: 0;
       z-index: 25;
+      background: var(--surface);
+      box-shadow: 0 -20px 0 0 var(--bg), var(--shadow);
     }
 
     .sub-section {
