@@ -595,6 +595,62 @@
           <button class="secondary" onclick="hideRuleCard()">Skip</button>
         </div>
       </section>
+
+      <!-- Scheduled Review Queue & Preferences -->
+      <section class="card">
+        <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+          <h2 style="margin: 0;">Scheduled Review Queue</h2>
+          <span id="review-window-badge" class="badge">Daily review</span>
+        </div>
+        <div id="pending-reviews-list" class="muted">No items pending review.</div>
+
+        <details class="sub-section">
+          <summary style="cursor: pointer; font-weight: 600; color: var(--text-secondary); margin-bottom: 10px;">
+            Review Schedule, Learned Patterns &amp; Merge Bills
+          </summary>
+
+          <div class="grid-form" style="margin-bottom: 12px;">
+            <div>
+              <label for="pref-tz">Timezone</label>
+              <input id="pref-tz" value="Asia/Kolkata" />
+            </div>
+            <div>
+              <label for="pref-time">Daily Review Time</label>
+              <input id="pref-time" type="time" value="21:00" />
+            </div>
+            <div style="display: flex; align-items: end;">
+              <button class="secondary" onclick="savePreferences(this)" style="width: 100%;">Save Schedule</button>
+            </div>
+          </div>
+          <div id="pref-status" class="status-line"></div>
+
+          <div class="sub-section">
+            <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
+              <h3 style="margin: 0;">Learned Patterns</h3>
+              <button class="danger" onclick="resetPatterns(this)">Reset Patterns</button>
+            </div>
+            <div id="patterns-list" class="muted">No learned patterns yet.</div>
+          </div>
+
+          <div class="sub-section">
+            <h3>Merge Bills (Reversible)</h3>
+            <div class="grid-form">
+              <div>
+                <label for="merge-target">Target Monthly / Parent Bill ID</label>
+                <input id="merge-target" type="number" placeholder="e.g. 1" />
+              </div>
+              <div>
+                <label for="merge-children">Child Bill IDs (comma-separated)</label>
+                <input id="merge-children" placeholder="e.g. 2,3" />
+              </div>
+              <div style="display: flex; align-items: end;">
+                <button class="secondary" onclick="mergeBillsUI(this)" style="width: 100%;">Merge Bills</button>
+              </div>
+            </div>
+            <div id="merge-status" class="status-line"></div>
+          </div>
+        </details>
+      </section>
     </main>
   </div>
 
@@ -650,6 +706,8 @@
         await loadSummary();
         await loadNamedBills();
         await loadRecentBills();
+        await loadPendingReviews();
+        await loadPatterns();
       } else {
         badge.textContent = "Not signed in";
         badge.className = "badge";
@@ -804,8 +862,15 @@
       document.getElementById("bill-title").textContent = `${bill.merchant} (${bill.date || "Today"})`;
       document.getElementById("replay-badge").classList.toggle("hidden", !bill.is_replay);
       const warnEl = document.getElementById("bill-warning");
-      if (bill.warning) {
-        warnEl.textContent = bill.warning;
+      const warnings = [];
+      if (bill.warning) warnings.push(bill.warning);
+      if (bill.duplicate_of) warnings.push(`Duplicate upload of #${bill.duplicate_of.id} (${bill.duplicate_of.searchable_name || bill.duplicate_of.merchant})`);
+      if (bill.total_mismatch) warnings.push(`Total mismatch: computed ₹${bill.computed_total} vs printed ₹${bill.printed_total}`);
+      if (bill.low_confidence_items && bill.low_confidence_items.length) warnings.push(`${bill.low_confidence_items.length} low-confidence item(s)`);
+      if (bill.searchable_name) warnings.push(`Saved as ${bill.searchable_name}`);
+
+      if (warnings.length) {
+        warnEl.textContent = warnings.join(" · ");
         warnEl.classList.remove("hidden");
       } else {
         warnEl.classList.add("hidden");
@@ -996,6 +1061,172 @@
       await loadSummary();
       await loadNamedBills();
       await loadRecentBills();
+      await loadPendingReviews();
+      await loadPatterns();
+    }
+
+    async function loadPendingReviews() {
+      const res = await fetch("/reviews/pending", { headers: authHeaders(false) });
+      if (!res.ok) return;
+      const data = await res.json();
+      document.getElementById("pref-tz").value = data.preferences.timezone;
+      document.getElementById("pref-time").value = data.preferences.review_time;
+      const badge = document.getElementById("review-window-badge");
+      badge.textContent = data.is_review_window
+        ? `Review due (${data.pending_count})`
+        : `Scheduled ${data.preferences.review_time} (${data.pending_count} pending)`;
+      badge.className = "badge " + (data.is_review_window && data.pending_count ? "warn" : "");
+
+      const box = document.getElementById("pending-reviews-list");
+      if (!data.items.length) {
+        box.innerHTML = `<div class="muted">No items pending review.</div>`;
+        return;
+      }
+      box.innerHTML = data.items.map(it => `
+        <div class="audit-item">
+          <div class="row" style="justify-content: space-between; margin-bottom: 6px;">
+            <strong>${escHtml(it.name)} — ₹${it.amount}</strong>
+            <span class="badge warn">${escHtml(it.bucket)} · ${escHtml(it.merchant)}</span>
+          </div>
+          <div class="row" style="margin-bottom: 8px;">
+            <input id="rev-text-${it.id}" aria-label="Reason" placeholder="Why did you buy this? (Hinglish, English, or Indian language)" style="flex: 2; min-width: 180px;" />
+            <select id="rev-bucket-${it.id}" aria-label="Manual bucket" style="max-width: 140px;">
+              <option value="">Auto bucket</option>
+              <option value="Essential">Essential</option>
+              <option value="Luxury">Luxury</option>
+              <option value="Impulsive">Impulsive</option>
+            </select>
+          </div>
+          <div class="row">
+            <button type="button" class="secondary" onclick="recordVoiceForInput('rev-text-${it.id}', this)">Speak</button>
+            <button type="button" onclick="submitPendingReview(${it.bill_id}, ${it.id}, this)">Save Review</button>
+            <button type="button" class="secondary" onclick="reviewAction(${it.id}, 'snooze', this)">Snooze 24h</button>
+            <button type="button" class="secondary" onclick="reviewAction(${it.id}, 'skip', this)">Skip</button>
+          </div>
+          <div id="rev-status-${it.id}" class="status-line"></div>
+        </div>
+      `).join("");
+    }
+
+    async function submitPendingReview(billId, itemId, btn) {
+      await withBusy(btn, async () => {
+        const st = document.getElementById(`rev-status-${itemId}`);
+        const bucketOverride = document.getElementById(`rev-bucket-${itemId}`).value || null;
+        const res = await fetch("/answers", {
+          method: "POST",
+          headers: authHeaders(true),
+          body: JSON.stringify({
+            bill_id: billId,
+            item_id: itemId,
+            worth_it: "No",
+            text: document.getElementById(`rev-text-${itemId}`).value,
+            bucket_override: bucketOverride,
+          }),
+        });
+        const data = await res.json();
+        st.textContent = data.needs_followup ? data.followup_question : data.explanation;
+        await loadPendingReviews();
+        await loadPatterns();
+      });
+    }
+
+    async function reviewAction(itemId, action, btn) {
+      await withBusy(btn, async () => {
+        await fetch(`/reviews/${itemId}/action`, {
+          method: "POST",
+          headers: authHeaders(true),
+          body: JSON.stringify({ action }),
+        });
+        await loadPendingReviews();
+      });
+    }
+
+    async function savePreferences(btn) {
+      await withBusy(btn, async () => {
+        const res = await fetch("/preferences", {
+          method: "PUT",
+          headers: authHeaders(true),
+          body: JSON.stringify({
+            timezone: document.getElementById("pref-tz").value.trim(),
+            review_time: document.getElementById("pref-time").value,
+            review_frequency: "daily",
+          }),
+        });
+        const st = document.getElementById("pref-status");
+        st.textContent = res.ok ? "Schedule saved." : (await res.json()).detail || "Failed to save.";
+        await loadPendingReviews();
+      });
+    }
+
+    async function loadPatterns() {
+      const res = await fetch("/patterns", { headers: authHeaders(false) });
+      if (!res.ok) return;
+      const data = await res.json();
+      const box = document.getElementById("patterns-list");
+      if (!data.patterns.length) {
+        box.innerHTML = `<div class="muted">No learned patterns yet.</div>`;
+        return;
+      }
+      box.innerHTML = data.patterns.map(p =>
+        `<span class="badge" style="margin: 2px 6px 2px 0;">${escHtml(p.item_pattern)} → ${escHtml(p.bucket)} (${escHtml(p.reason_tag)}, ${p.hit_count}x)</span>`
+      ).join("");
+    }
+
+    async function resetPatterns(btn) {
+      await withBusy(btn, async () => {
+        await fetch("/patterns", { method: "DELETE", headers: authHeaders(false) });
+        await loadPatterns();
+      });
+    }
+
+    async function mergeBillsUI(btn) {
+      await withBusy(btn, async () => {
+        const target = Number(document.getElementById("merge-target").value);
+        const children = document.getElementById("merge-children").value
+          .split(",").map(s => Number(s.trim())).filter(Boolean);
+        const res = await fetch("/bills/merge", {
+          method: "POST",
+          headers: authHeaders(true),
+          body: JSON.stringify({ target_bill_id: target, child_bill_ids: children }),
+        });
+        const data = await res.json();
+        document.getElementById("merge-status").textContent = res.ok
+          ? `Merged into #${data.target_bill_id} (combined ₹${data.combined_total}).`
+          : (data.detail || "Merge failed.");
+        await loadSummary();
+        await loadRecentBills();
+      });
+    }
+
+    async function recordVoiceForInput(inputId, btn) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        alert("Microphone recording is not supported in this browser.");
+        return;
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      const chunks = [];
+      recorder.ondataavailable = e => chunks.push(e.data);
+      const origText = btn.textContent;
+      btn.textContent = "Listening (4s)...";
+      btn.disabled = true;
+      recorder.onstop = async () => {
+        stream.getTracks().forEach(t => t.stop());
+        const blob = new Blob(chunks, { type: "audio/webm" });
+        const form = new FormData();
+        form.append("file", blob, "voice.webm");
+        const res = await fetch("/api/sarvam/transcribe", {
+          method: "POST",
+          headers: authHeaders(false),
+          body: form,
+        });
+        const data = await res.json();
+        if (data.transcript) document.getElementById(inputId).value = data.transcript;
+        btn.textContent = origText;
+        btn.disabled = false;
+      };
+      recorder.start();
+      setTimeout(() => recorder.stop(), 4000);
     }
 
     async function loadRecentBills() {
