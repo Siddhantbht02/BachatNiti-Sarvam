@@ -578,6 +578,8 @@ def test_demo_seed_populates_stats_and_reviews(tmp_path, monkeypatch) -> None:
         assert len(pat_data["patterns"]) == 1
         assert len(pat_data["by_hour"]) == 3
         assert pat_data["insights"]["weekly_impulsive_total"] > 0
+        assert "Impulsive/Luxury" not in pat_data["insights"]["weekly_fact"]
+        assert "₹" in pat_data["insights"]["weekly_fact"]
         assert len(pat_data["insights"]["advice"]) >= 1
     finally:
         app.dependency_overrides.clear()
@@ -858,6 +860,8 @@ def test_demo_seed_populates_stats_and_reviews(tmp_path, monkeypatch) -> None:
         assert len(pat_data["patterns"]) == 1
         assert len(pat_data["by_hour"]) == 3
         assert pat_data["insights"]["weekly_impulsive_total"] > 0
+        assert "Impulsive/Luxury" not in pat_data["insights"]["weekly_fact"]
+        assert "₹" in pat_data["insights"]["weekly_fact"]
         assert len(pat_data["insights"]["advice"]) >= 1
     finally:
         app.dependency_overrides.clear()

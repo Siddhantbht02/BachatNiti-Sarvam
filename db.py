@@ -1680,26 +1680,30 @@ def get_spending_insights(user_id: str) -> dict[str, Any]:
     with get_conn() as conn:
         imp_rows = conn.execute(
             """
-            SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS amount, COUNT(*) AS cnt
+            SELECT MAX(TRIM(bi.name)) AS name, COALESCE(SUM(bi.amount), 0) AS amount, COUNT(*) AS cnt
             FROM bill_items bi
             JOIN bills b ON b.id = bi.bill_id
             WHERE b.user_id = ?
               AND bi.bucket IN ('Impulsive', 'Luxury')
               AND COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) >= ?
-            GROUP BY LOWER(bi.category)
+            GROUP BY LOWER(TRIM(bi.name))
             ORDER BY amount DESC
             """,
             (user_id, cutoff_date),
         ).fetchall()
 
     weekly_impulsive_total = round(sum(float(r["amount"] or 0) for r in imp_rows), 2)
-    top_cat = imp_rows[0]["category"] if imp_rows else ""
-    top_cat_amt = round(float(imp_rows[0]["amount"] or 0), 2) if imp_rows else 0.0
-    fact = (
-        f"This week you spent ₹{weekly_impulsive_total} on Impulsive/Luxury items (highest: {top_cat} ₹{top_cat_amt})."
-        if weekly_impulsive_total > 0
-        else "No Impulsive or Luxury spending recorded in the last 7 days."
-    )
+    if weekly_impulsive_total > 0 and imp_rows:
+        if len(imp_rows) == 1:
+            fact = f"This week you spent ₹{weekly_impulsive_total} on {imp_rows[0]['name']}."
+        else:
+            top_items = ", ".join(
+                f"{r['name']} (₹{round(float(r['amount'] or 0), 2)})" for r in imp_rows[:3]
+            )
+            extra = f", and {len(imp_rows) - 3} more" if len(imp_rows) > 3 else ""
+            fact = f"This week you spent ₹{weekly_impulsive_total} on {top_items}{extra}."
+    else:
+        fact = "No Impulsive or Luxury spending recorded in the last 7 days."
 
     patterns = list_learned_patterns(user_id)
     by_hour = get_purchase_time_distribution(user_id)
