@@ -390,6 +390,7 @@ def normalize_extract_response(raw: dict[str, Any]) -> dict[str, Any]:
             continue
         name, conf, box = _unwrap_value(entry.get("name"))
         qty, _, _ = _unwrap_value(entry.get("quantity"))
+        unit_p, _, _ = _unwrap_value(entry.get("unit_price"))
         amt, amt_conf, amt_box = _unwrap_value(entry.get("amount"))
 
         if idx < len(ann_items) and isinstance(ann_items[idx], dict):
@@ -399,13 +400,19 @@ def normalize_extract_response(raw: dict[str, Any]) -> dict[str, Any]:
             conf = n_conf if n_conf is not None else a_conf
             box = n_box or a_box
 
+        q_val = float(qty or 1)
+        a_val = float(amt or 0)
+        u_val = float(unit_p) if unit_p is not None else (round(a_val / q_val, 2) if q_val else a_val)
+        final_conf = conf if conf is not None else amt_conf
         items.append(
             {
                 "name": str(name or "Item"),
-                "quantity": float(qty or 1),
-                "amount": float(amt or 0),
+                "quantity": q_val,
+                "unit_price": u_val,
+                "amount": a_val,
                 "box": box or amt_box or entry.get("box") or entry.get("bounding_box"),
-                "confidence": conf if conf is not None else amt_conf,
+                "confidence": final_conf,
+                "low_confidence": final_conf is not None and float(final_conf) < 0.75,
             }
         )
 
@@ -420,6 +427,18 @@ def normalize_extract_response(raw: dict[str, Any]) -> dict[str, Any]:
         "printed_total": float(printed_total or 0),
         "items": items,
     }
+
+
+def build_searchable_name(date: str, merchant: str, bill_type: str, total: float) -> str:
+    """Build consistent searchable name: YYYY-MM-DD_MerchantName_Type_Total."""
+    import re
+    from datetime import datetime, timezone
+
+    d_part = (date or "")[:10] or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    m_part = re.sub(r"[^A-Za-z0-9]+", "", (merchant or "Bill").title())[:24] or "Bill"
+    t_part = re.sub(r"[^A-Za-z0-9]+", "", (bill_type or "Expense").title())[:16] or "Expense"
+    amt_part = str(int(round(float(total or 0))))
+    return f"{d_part}_{m_part}_{t_part}_{amt_part}"
 
 
 def compare_month_with_baseline(

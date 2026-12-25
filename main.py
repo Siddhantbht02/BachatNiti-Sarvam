@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from contextlib import asynccontextmanager
@@ -16,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from auth import get_current_user, get_supabase_config, supabase_login, supabase_signup
 from checks import (
+    build_searchable_name,
     classify_reason_and_propose_rule,
     compare_month_with_baseline,
     compute_bill_totals,
@@ -28,6 +30,7 @@ from db import (
     create_bill,
     create_rule,
     delete_user_data,
+    find_duplicate_bill,
     get_active_rules,
     get_baseline,
     get_bill_with_details,
@@ -111,8 +114,10 @@ class BillItemPatch(BaseModel):
     id: int | None = None
     name: str
     quantity: float = 1.0
+    unit_price: float | None = None
     amount: float = 0.0
     category: str = "other"
+    bucket: Literal["Essential", "Luxury", "Impulsive"] | None = None
 
 
 class PatchBillItemsRequest(BaseModel):
@@ -224,12 +229,30 @@ async def auth_me(user: dict[str, Any] = Depends(get_current_user)) -> dict[str,
 # ---------------------------------------------------------------------------
 
 
+def _save_original_upload(user_id: str, searchable_name: str, filename: str, content: bytes) -> str:
+    upload_root = Path(os.getenv("BACHATNITI_UPLOAD_DIR", str(BASE_DIR / "uploads")))
+    user_dir = upload_root / user_id
+    user_dir.mkdir(parents=True, exist_ok=True)
+    ext = Path(filename).suffix or ".bin"
+    target = user_dir / f"{searchable_name}{ext}"
+    counter = 1
+    while target.exists():
+        target = user_dir / f"{searchable_name}_{counter}{ext}"
+        counter += 1
+    target.write_bytes(content)
+    return str(target)
+
+
 async def _finalize_bill(
     user_id: str,
     parsed: dict[str, Any],
     compare_with_bill_id: int | None = None,
     is_replay: bool = False,
     warning: str = "",
+    original_filename: str = "",
+    stored_path: str = "",
+    file_hash: str = "",
+    duplicate_of: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Shared pipeline: compute totals, triage items, persist bill, check rules, and compare."""
     totals = compute_bill_totals(
@@ -238,6 +261,12 @@ async def _finalize_bill(
         taxes=parsed.get("taxes", 0.0),
         discount=parsed.get("discount", 0.0),
         printed_total=parsed.get("printed_total", 0.0),
+    )
+    searchable_name = build_searchable_name(
+        date=parsed.get("date", ""),
+        merchant=parsed.get("merchant", "Bill"),
+        bill_type=parsed.get("bill_type", "food_delivery"),
+        total=totals["computed_total"] or parsed.get("printed_total", 0.0),
     )
     triaged_items, triage_source = await pick_items_to_ask(
         items=parsed["items"],
@@ -259,6 +288,10 @@ async def _finalize_bill(
         items=triaged_items,
         triage_source=triage_source,
         is_replay=is_replay,
+        original_filename=original_filename,
+        stored_path=stored_path,
+        file_hash=file_hash,
+        searchable_name=searchable_name,
     )
     rule_results = evaluate_rules_for_bill(
         bill_type=parsed.get("bill_type", "food_delivery"),
@@ -269,8 +302,13 @@ async def _finalize_bill(
     replace_rule_checks_for_bill(bill_id, rule_results)
 
     bill = get_bill_with_details(bill_id, user_id)
-    if bill and warning:
-        bill["warning"] = warning
+    if bill:
+        if warning:
+            bill["warning"] = warning
+        if duplicate_of:
+            bill["duplicate_of"] = duplicate_of
+        bill["total_mismatch"] = abs(totals["difference"]) >= 0.01
+        bill["low_confidence_items"] = [i["id"] for i in bill["items"] if i.get("low_confidence")]
     if bill and compare_with_bill_id:
         ref = get_bill_with_details(compare_with_bill_id, user_id)
         if ref:
@@ -299,6 +337,10 @@ async def create_and_audit_bill(
     user_id = str(user["id"])
     is_replay = False
     extract_warning = ""
+    original_filename = ""
+    stored_path = ""
+    file_hash = ""
+    duplicate_of = None
 
     if replay_id:
         fixture = REPLAY_BILLS.get(replay_id)
@@ -312,6 +354,9 @@ async def create_and_audit_bill(
             raise HTTPException(status_code=400, detail="Uploaded file is empty.")
         content_type = file.content_type or "application/pdf"
         filename = file.filename or "bill.pdf"
+        original_filename = filename
+        file_hash = hashlib.sha256(content).hexdigest()
+        duplicate_of = find_duplicate_bill(user_id, file_hash)
         try:
             raw = await extract_document(
                 file_bytes=content,
@@ -333,8 +378,15 @@ async def create_and_audit_bill(
                 "items": [],
             }
             extract_warning = f"Sarvam Extract unavailable ({exc.message}); switched to manual entry."
-        finally:
-            del content
+
+        s_name = build_searchable_name(
+            date=parsed.get("date", ""),
+            merchant=parsed.get("merchant", filename),
+            bill_type=parsed.get("bill_type", "food_delivery"),
+            total=parsed.get("printed_total", 0.0),
+        )
+        stored_path = _save_original_upload(user_id, s_name, filename, content)
+        del content
     else:
         raise HTTPException(status_code=400, detail="Provide either a bill file or a replay_id.")
 
@@ -344,6 +396,10 @@ async def create_and_audit_bill(
         compare_with_bill_id=compare_with_bill_id,
         is_replay=is_replay,
         warning=extract_warning,
+        original_filename=original_filename,
+        stored_path=stored_path,
+        file_hash=file_hash,
+        duplicate_of=duplicate_of,
     )
 
 

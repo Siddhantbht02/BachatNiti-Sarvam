@@ -349,6 +349,58 @@ def test_bill_list_get_and_patch_items(tmp_path, monkeypatch) -> None:
         app.dependency_overrides.clear()
 
 
+def test_phase2_storage_unit_price_low_confidence_and_duplicates(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "p2.db"))
+    monkeypatch.setenv("BACHATNITI_UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setenv("SARVAM_API_KEY", "test-key")
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+
+    mock_extract = {
+        "job_id": "j-p2",
+        "status": "completed",
+        "results": {
+            "result": {
+                "merchant": "FreshMart Grocery",
+                "bill_type": "grocery",
+                "date": "2026-12-05",
+                "time": "18:30",
+                "items": [{"name": "Basmati Rice", "quantity": 2, "amount": 240.0}],
+                "fees": 0.0,
+                "taxes": 0.0,
+                "discount": 0.0,
+                "printed_total": 250.0,
+            },
+            "annotations": {"items": [{"name": {"confidence": 0.55, "sources": []}}]},
+        },
+    }
+
+    try:
+        with patch("main.extract_document", new=AsyncMock(return_value=mock_extract)):
+            r1 = client.post(
+                "/bills",
+                files={"file": ("receipt.png", b"fake-image-bytes", "image/png")},
+            )
+            assert r1.status_code == 200
+            b1 = r1.json()
+            assert b1["searchable_name"] == "2026-12-05_FreshmartGrocery_Grocery_240"
+            assert b1["total_mismatch"] is True
+            assert len(b1["low_confidence_items"]) == 1
+            assert b1["items"][0]["unit_price"] == 120.0
+            assert b1["duplicate_of"] is None if "duplicate_of" in b1 else True
+            assert (tmp_path / "uploads" / "user-123").exists()
+
+            # Second upload of identical bytes flags duplicate_of
+            r2 = client.post(
+                "/bills",
+                files={"file": ("receipt_copy.png", b"fake-image-bytes", "image/png")},
+            )
+            assert r2.status_code == 200
+            assert r2.json()["duplicate_of"]["id"] == b1["id"]
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_bill_list_get_and_patch_items(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "patch.db"))
     monkeypatch.delenv("SARVAM_API_KEY", raising=False)
@@ -391,5 +443,57 @@ def test_bill_list_get_and_patch_items(tmp_path, monkeypatch) -> None:
         assert patched["time"] == "22:45"
         assert patched["computed_total"] == 529.0
         assert patched["difference"] == 0.0
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_phase2_storage_unit_price_low_confidence_and_duplicates(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "p2.db"))
+    monkeypatch.setenv("BACHATNITI_UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setenv("SARVAM_API_KEY", "test-key")
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+
+    mock_extract = {
+        "job_id": "j-p2",
+        "status": "completed",
+        "results": {
+            "result": {
+                "merchant": "FreshMart Grocery",
+                "bill_type": "grocery",
+                "date": "2026-12-05",
+                "time": "18:30",
+                "items": [{"name": "Basmati Rice", "quantity": 2, "amount": 240.0}],
+                "fees": 0.0,
+                "taxes": 0.0,
+                "discount": 0.0,
+                "printed_total": 250.0,
+            },
+            "annotations": {"items": [{"name": {"confidence": 0.55, "sources": []}}]},
+        },
+    }
+
+    try:
+        with patch("main.extract_document", new=AsyncMock(return_value=mock_extract)):
+            r1 = client.post(
+                "/bills",
+                files={"file": ("receipt.png", b"fake-image-bytes", "image/png")},
+            )
+            assert r1.status_code == 200
+            b1 = r1.json()
+            assert b1["searchable_name"] == "2026-12-05_FreshmartGrocery_Grocery_240"
+            assert b1["total_mismatch"] is True
+            assert len(b1["low_confidence_items"]) == 1
+            assert b1["items"][0]["unit_price"] == 120.0
+            assert b1["duplicate_of"] is None if "duplicate_of" in b1 else True
+            assert (tmp_path / "uploads" / "user-123").exists()
+
+            # Second upload of identical bytes flags duplicate_of
+            r2 = client.post(
+                "/bills",
+                files={"file": ("receipt_copy.png", b"fake-image-bytes", "image/png")},
+            )
+            assert r2.status_code == 200
+            assert r2.json()["duplicate_of"]["id"] == b1["id"]
     finally:
         app.dependency_overrides.clear()

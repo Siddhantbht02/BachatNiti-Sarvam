@@ -27,6 +27,7 @@ DEFAULT_BILL_SCHEMA: dict[str, Any] = {
                 "properties": {
                     "name": {"type": "string", "description": "Item name"},
                     "quantity": {"type": "number", "description": "Quantity ordered"},
+                    "unit_price": {"type": "number", "description": "Unit price per item in INR"},
                     "amount": {"type": "number", "description": "Line item total price in INR"},
                 },
             },

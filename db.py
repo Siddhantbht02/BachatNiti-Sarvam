@@ -54,6 +54,11 @@ def init_db() -> None:
                 is_replay INTEGER NOT NULL DEFAULT 0,
                 month TEXT NOT NULL DEFAULT '',
                 saved_name TEXT NOT NULL DEFAULT '',
+                original_filename TEXT NOT NULL DEFAULT '',
+                stored_path TEXT NOT NULL DEFAULT '',
+                file_hash TEXT NOT NULL DEFAULT '',
+                searchable_name TEXT NOT NULL DEFAULT '',
+                merged_into_bill_id INTEGER DEFAULT NULL,
                 created_at TEXT NOT NULL
             );
 
@@ -78,7 +83,13 @@ def init_db() -> None:
                 priority REAL NOT NULL DEFAULT 0,
                 box_json TEXT DEFAULT 'null',
                 confidence REAL DEFAULT NULL,
-                flagged INTEGER NOT NULL DEFAULT 0
+                flagged INTEGER NOT NULL DEFAULT 0,
+                unit_price REAL NOT NULL DEFAULT 0,
+                bucket TEXT NOT NULL DEFAULT 'Essential',
+                review_status TEXT NOT NULL DEFAULT 'none',
+                snooze_until TEXT DEFAULT '',
+                low_confidence INTEGER NOT NULL DEFAULT 0,
+                manual_override INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS verdicts (
@@ -118,10 +129,29 @@ def init_db() -> None:
             """
         )
         cols = {row["name"] for row in conn.execute("PRAGMA table_info(bills)").fetchall()}
-        if "month" not in cols:
-            conn.execute("ALTER TABLE bills ADD COLUMN month TEXT NOT NULL DEFAULT ''")
-        if "saved_name" not in cols:
-            conn.execute("ALTER TABLE bills ADD COLUMN saved_name TEXT NOT NULL DEFAULT ''")
+        for col_def in (
+            ("month", "TEXT NOT NULL DEFAULT ''"),
+            ("saved_name", "TEXT NOT NULL DEFAULT ''"),
+            ("original_filename", "TEXT NOT NULL DEFAULT ''"),
+            ("stored_path", "TEXT NOT NULL DEFAULT ''"),
+            ("file_hash", "TEXT NOT NULL DEFAULT ''"),
+            ("searchable_name", "TEXT NOT NULL DEFAULT ''"),
+            ("merged_into_bill_id", "INTEGER DEFAULT NULL"),
+        ):
+            if col_def[0] not in cols:
+                conn.execute(f"ALTER TABLE bills ADD COLUMN {col_def[0]} {col_def[1]}")
+
+        item_cols = {row["name"] for row in conn.execute("PRAGMA table_info(bill_items)").fetchall()}
+        for col_def in (
+            ("unit_price", "REAL NOT NULL DEFAULT 0"),
+            ("bucket", "TEXT NOT NULL DEFAULT 'Essential'"),
+            ("review_status", "TEXT NOT NULL DEFAULT 'none'"),
+            ("snooze_until", "TEXT DEFAULT ''"),
+            ("low_confidence", "INTEGER NOT NULL DEFAULT 0"),
+            ("manual_override", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if col_def[0] not in item_cols:
+                conn.execute(f"ALTER TABLE bill_items ADD COLUMN {col_def[0]} {col_def[1]}")
 
 
 def _now_iso() -> str:
@@ -144,6 +174,10 @@ def create_bill(
     triage_source: str = "prism",
     is_replay: bool = False,
     month: str = "",
+    original_filename: str = "",
+    stored_path: str = "",
+    file_hash: str = "",
+    searchable_name: str = "",
 ) -> int:
     derived_month = month or (date[:7] if len(date) >= 7 else datetime.now(timezone.utc).strftime("%Y-%m"))
     with get_conn() as conn:
@@ -152,8 +186,9 @@ def create_bill(
             INSERT INTO bills (
                 user_id, merchant, bill_type, date, time,
                 fees, taxes, discount, printed_total, computed_total, difference,
-                status, triage_source, is_replay, month, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?)
+                status, triage_source, is_replay, month,
+                original_filename, stored_path, file_hash, searchable_name, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 user_id,
@@ -170,31 +205,57 @@ def create_bill(
                 triage_source,
                 1 if is_replay else 0,
                 derived_month,
+                original_filename,
+                stored_path,
+                file_hash,
+                searchable_name,
                 _now_iso(),
             ),
         )
         bill_id = int(cur.lastrowid)
         for item in items:
+            qty = float(item.get("quantity", 1) or 1)
+            amt = float(item.get("amount", 0) or 0)
+            unit_p = float(item.get("unit_price") or (round(amt / qty, 2) if qty else amt))
+            conf = item.get("confidence")
+            low_conf = 1 if (item.get("low_confidence") or (conf is not None and float(conf) < 0.75)) else 0
             conn.execute(
                 """
                 INSERT INTO bill_items (
                     bill_id, name, quantity, amount, category,
-                    priority, box_json, confidence, flagged
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    priority, box_json, confidence, flagged,
+                    unit_price, bucket, review_status, low_confidence, manual_override
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     bill_id,
                     str(item.get("name", "Item")),
-                    float(item.get("quantity", 1) or 1),
-                    float(item.get("amount", 0) or 0),
+                    qty,
+                    amt,
                     str(item.get("category", "other")),
                     float(item.get("priority", 0) or 0),
                     json.dumps(item.get("box")),
-                    item.get("confidence"),
+                    conf,
                     1 if item.get("flagged") else 0,
+                    unit_p,
+                    str(item.get("bucket", "Essential")),
+                    str(item.get("review_status", "none")),
+                    low_conf,
+                    1 if item.get("manual_override") else 0,
                 ),
             )
     return bill_id
+
+
+def find_duplicate_bill(user_id: str, file_hash: str) -> dict[str, Any] | None:
+    if not file_hash:
+        return None
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT id, merchant, date, computed_total, searchable_name FROM bills WHERE user_id = ? AND file_hash = ? ORDER BY id DESC LIMIT 1",
+            (user_id, file_hash),
+        ).fetchone()
+    return dict(row) if row else None
 
 
 def get_bill_with_details(bill_id: int, user_id: str) -> dict[str, Any] | None:
@@ -285,18 +346,24 @@ def update_bill_items_and_totals(
             (time, fees, taxes, discount, printed_total, computed_total, difference, bill_id, user_id),
         )
         for item in items:
+            qty = float(item.get("quantity", 1) or 1)
+            amt = float(item.get("amount", 0) or 0)
+            unit_p = float(item.get("unit_price") or (round(amt / qty, 2) if qty else amt))
             if "id" in item and item["id"]:
                 conn.execute(
                     """
                     UPDATE bill_items
-                    SET name = ?, quantity = ?, amount = ?, category = ?
+                    SET name = ?, quantity = ?, unit_price = ?, amount = ?, category = ?,
+                        bucket = COALESCE(?, bucket), manual_override = 1
                     WHERE id = ? AND bill_id = ?
                     """,
                     (
                         str(item["name"]),
-                        float(item.get("quantity", 1) or 1),
-                        float(item.get("amount", 0) or 0),
+                        qty,
+                        unit_p,
+                        amt,
                         str(item.get("category", "other")),
+                        item.get("bucket"),
                         int(item["id"]),
                         bill_id,
                     ),
