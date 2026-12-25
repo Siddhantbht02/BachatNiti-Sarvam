@@ -743,22 +743,22 @@
     </main>
   </div>
 
-  <!-- Fixed Bottom Action Bar (3 enlarged buttons) -->
+  <!-- Fixed Bottom Action Bar (3 enlarged buttons, Click Image centered) -->
   <nav id="bottom-bar" class="bottom-bar hidden" aria-label="Quick actions">
     <div class="bottom-bar-inner">
-      <button id="bottom-cam-btn" type="button" class="bottom-action-btn" onclick="document.getElementById('bill-file').click()">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-          <circle cx="12" cy="13" r="4" />
-        </svg>
-        <span>Click Image</span>
-      </button>
       <button id="bottom-voice-btn" type="button" class="bottom-action-btn" onclick="recordVoiceExpense(this)">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
           <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
           <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8" />
         </svg>
         <span>Record Voice</span>
+      </button>
+      <button id="bottom-cam-btn" type="button" class="bottom-action-btn" style="border-color: var(--text);" onclick="document.getElementById('bill-file').click()">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+          <circle cx="12" cy="13" r="4" />
+        </svg>
+        <span>Click Image</span>
       </button>
       <button id="bottom-type-btn" type="button" class="bottom-action-btn" onclick="toggleTypeExpense(true)">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
