@@ -83,7 +83,10 @@ async def _supabase_auth_post(
 ) -> dict[str, Any]:
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.post(url, headers=headers, json=payload)
-    data = resp.json()
+    try:
+        data = resp.json()
+    except ValueError:
+        data = {"message": resp.text or fallback_msg}
     if resp.status_code >= 400:
         raise HTTPException(
             status_code=resp.status_code,
