@@ -186,6 +186,15 @@ def init_db() -> None:
             if col_def[0] not in verdict_cols:
                 conn.execute(f"ALTER TABLE verdicts ADD COLUMN {col_def[0]} {col_def[1]}")
 
+        pref_cols = {row["name"] for row in conn.execute("PRAGMA table_info(user_preferences)").fetchall()}
+        for col_def in (
+            ("display_name", "TEXT NOT NULL DEFAULT ''"),
+            ("age", "INTEGER DEFAULT NULL"),
+            ("spending_nickname", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            if col_def[0] not in pref_cols:
+                conn.execute(f"ALTER TABLE user_preferences ADD COLUMN {col_def[0]} {col_def[1]}")
+
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -596,37 +605,122 @@ def save_verdict(
         }
 
 
+def compute_spending_nickname(user_id: str) -> str:
+    """Assign a spending-habit nickname from the user's transaction history."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT bi.amount, bi.bucket, LOWER(bi.category) AS category, b.time,
+                   COALESCE(b.entry_type, 'expense') AS entry_type
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ?
+            """,
+            (user_id,),
+        ).fetchall()
+
+    if not rows:
+        return "Fresh Starter"
+
+    expense_rows = [r for r in rows if r["entry_type"] != "income"]
+    income_total = sum(float(r["amount"] or 0) for r in rows if r["entry_type"] == "income")
+    expense_total = sum(float(r["amount"] or 0) for r in expense_rows)
+    if not expense_rows:
+        return "Smart Surplus Builder" if income_total > 0 else "Fresh Starter"
+
+    late_night_count = 0
+    for r in expense_rows:
+        t = str(r["time"] or "").strip()
+        if ":" in t:
+            try:
+                hr = int(t.split(":")[0])
+                if hr >= 22 or hr < 5:
+                    late_night_count += 1
+            except ValueError:
+                pass
+
+    imp_amt = sum(float(r["amount"] or 0) for r in expense_rows if r["bucket"] in ("Impulsive", "Luxury"))
+    ess_amt = sum(float(r["amount"] or 0) for r in expense_rows if r["bucket"] == "Essential" or r["category"] == "grocery")
+    treat_cnt = sum(1 for r in expense_rows if r["category"] in ("coffee", "dessert", "snacks", "food_delivery"))
+
+    if late_night_count >= 2 or (late_night_count >= 1 and late_night_count * 2 >= len(expense_rows)):
+        return "Midnight Craver"
+    if expense_total > 0 and (imp_amt / expense_total) >= 0.4:
+        return "Impulse Explorer"
+    if expense_total > 0 and (ess_amt / expense_total) >= 0.7:
+        return "Budget Monk"
+    if income_total > expense_total and income_total > 0:
+        return "Smart Surplus Builder"
+    if treat_cnt >= 2:
+        return "Treat Yourself Regular"
+    return "Balanced Spender"
+
+
 def get_user_preferences(user_id: str) -> dict[str, Any]:
     with get_conn() as conn:
         row = conn.execute(
             "SELECT * FROM user_preferences WHERE user_id = ?",
             (user_id,),
         ).fetchone()
+    auto_nick = compute_spending_nickname(user_id)
     if row:
-        return dict(row)
+        d = dict(row)
+        d["auto_nickname"] = auto_nick
+        if not d.get("spending_nickname"):
+            d["spending_nickname"] = auto_nick
+        return d
     return {
         "user_id": user_id,
         "timezone": "Asia/Kolkata",
         "review_time": "21:00",
         "review_frequency": "daily",
+        "display_name": "",
+        "age": None,
+        "spending_nickname": auto_nick,
+        "auto_nickname": auto_nick,
         "updated_at": "",
     }
 
 
-def upsert_user_preferences(user_id: str, timezone_str: str, review_time: str, review_frequency: str) -> dict[str, Any]:
+def upsert_user_preferences(
+    user_id: str,
+    timezone_str: str,
+    review_time: str,
+    review_frequency: str,
+    display_name: str | None = None,
+    age: int | None = None,
+    spending_nickname: str | None = None,
+) -> dict[str, Any]:
     now = _now_iso()
     with get_conn() as conn:
+        existing = conn.execute(
+            "SELECT display_name, age, spending_nickname FROM user_preferences WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        final_name = (display_name.strip() if display_name is not None else (existing["display_name"] if existing else ""))
+        final_age = age if age is not None else (existing["age"] if existing else None)
+        final_nick = (
+            spending_nickname.strip()
+            if spending_nickname is not None
+            else (existing["spending_nickname"] if existing else "")
+        )
         conn.execute(
             """
-            INSERT INTO user_preferences (user_id, timezone, review_time, review_frequency, updated_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO user_preferences (
+                user_id, timezone, review_time, review_frequency,
+                display_name, age, spending_nickname, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
                 timezone = excluded.timezone,
                 review_time = excluded.review_time,
                 review_frequency = excluded.review_frequency,
+                display_name = excluded.display_name,
+                age = excluded.age,
+                spending_nickname = excluded.spending_nickname,
                 updated_at = excluded.updated_at
             """,
-            (user_id, timezone_str, review_time, review_frequency, now),
+            (user_id, timezone_str, review_time, review_frequency, final_name, final_age, final_nick, now),
         )
     return get_user_preferences(user_id)
 

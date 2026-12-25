@@ -160,6 +160,9 @@ class PreferencesRequest(BaseModel):
     timezone: str = "Asia/Kolkata"
     review_time: str = "21:00"
     review_frequency: Literal["daily", "weekly"] = "daily"
+    display_name: str | None = None
+    age: int | None = Field(default=None, ge=1, le=120)
+    spending_nickname: str | None = None
 
 
 class ReviewActionRequest(BaseModel):
@@ -652,7 +655,15 @@ async def update_preferences(
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
     _resolve_tz(body.timezone)
-    return upsert_user_preferences(str(user["id"]), body.timezone, body.review_time, body.review_frequency)
+    return upsert_user_preferences(
+        str(user["id"]),
+        body.timezone,
+        body.review_time,
+        body.review_frequency,
+        display_name=body.display_name,
+        age=body.age,
+        spending_nickname=body.spending_nickname,
+    )
 
 
 @app.get("/reviews/pending")

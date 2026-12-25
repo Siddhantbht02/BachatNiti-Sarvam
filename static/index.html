@@ -909,8 +909,36 @@
         </section>
       </div>
 
-      <!-- ACCOUNT VIEW (Your Ledger Summary, Rules, Schedule, Patterns, Merge, Sign Out) -->
+      <!-- ACCOUNT VIEW (Profile, Your Ledger Summary, Schedule, Patterns, Merge, Sign Out) -->
       <div id="account-view" class="hidden" style="display: grid; gap: 16px;">
+        <section class="card" id="profile-card">
+          <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
+            <div>
+              <h2 style="margin: 0;" id="prof-summary-name">Your Profile</h2>
+              <div class="muted" id="prof-summary-age">Age: Not set</div>
+            </div>
+            <span class="badge ok" id="prof-summary-nick">Balanced Spender</span>
+          </div>
+          <div class="grid-form" style="margin-bottom: 10px;">
+            <div>
+              <label for="prof-name">Name</label>
+              <input id="prof-name" placeholder="e.g. Siddhant" />
+            </div>
+            <div>
+              <label for="prof-age">Age</label>
+              <input id="prof-age" type="number" min="1" max="120" placeholder="e.g. 24" />
+            </div>
+            <div>
+              <label for="prof-nickname">Spending Nickname (blank = auto)</label>
+              <input id="prof-nickname" placeholder="Auto from spending habits" />
+            </div>
+          </div>
+          <div class="row" style="justify-content: space-between;">
+            <span id="prof-status" class="status-line"></span>
+            <button class="secondary" onclick="saveProfile(this)">Save Profile</button>
+          </div>
+        </section>
+
         <section class="card">
           <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
             <h2 style="margin: 0;">Your Ledger Summary</h2>
@@ -1594,6 +1622,15 @@
       const data = await res.json();
       document.getElementById("pref-tz").value = data.preferences.timezone;
       document.getElementById("pref-time").value = data.preferences.review_time;
+      const pName = data.preferences.display_name || "";
+      const pAge = data.preferences.age;
+      const pNick = data.preferences.spending_nickname || data.preferences.auto_nickname || "Balanced Spender";
+      document.getElementById("prof-name").value = pName;
+      document.getElementById("prof-age").value = pAge != null ? pAge : "";
+      document.getElementById("prof-nickname").value = pNick === data.preferences.auto_nickname ? "" : pNick;
+      document.getElementById("prof-summary-name").textContent = pName || "Your Profile";
+      document.getElementById("prof-summary-age").textContent = pAge != null ? `Age: ${pAge}` : "Age: Not set";
+      document.getElementById("prof-summary-nick").textContent = pNick;
       document.getElementById("m-pending").textContent = data.pending_count;
       const revCount = document.getElementById("reviews-count");
       revCount.textContent = data.pending_count;
@@ -1664,6 +1701,27 @@
           headers: authHeaders(true),
           body: JSON.stringify({ action }),
         });
+        await loadPendingReviews();
+      });
+    }
+
+    async function saveProfile(btn) {
+      await withBusy(btn, async () => {
+        const ageRaw = document.getElementById("prof-age").value.trim();
+        const res = await fetch("/preferences", {
+          method: "PUT",
+          headers: authHeaders(true),
+          body: JSON.stringify({
+            timezone: document.getElementById("pref-tz").value.trim() || "Asia/Kolkata",
+            review_time: document.getElementById("pref-time").value || "21:00",
+            review_frequency: "daily",
+            display_name: document.getElementById("prof-name").value.trim(),
+            age: ageRaw ? Number(ageRaw) : null,
+            spending_nickname: document.getElementById("prof-nickname").value.trim(),
+          }),
+        });
+        const st = document.getElementById("prof-status");
+        st.textContent = res.ok ? "Profile saved." : (await res.json()).detail || "Failed to save profile.";
         await loadPendingReviews();
       });
     }

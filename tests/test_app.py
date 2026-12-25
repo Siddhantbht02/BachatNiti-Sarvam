@@ -625,6 +625,50 @@ def test_income_natural_text_and_summary_separation(tmp_path, monkeypatch) -> No
         app.dependency_overrides.clear()
 
 
+def test_account_profile_name_age_and_spending_nickname(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "profile.db"))
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+    try:
+        # Auto nickname before any bills
+        p0 = client.get("/preferences").json()
+        assert p0["spending_nickname"] == "Fresh Starter"
+
+        # Add a late-night food delivery -> auto-nickname becomes Midnight Craver
+        client.post(
+            "/expenses",
+            json={
+                "merchant": "Swiggy",
+                "time": "23:30",
+                "items": [{"name": "Biryani", "amount": 350}],
+            },
+        )
+        p1 = client.get("/preferences").json()
+        assert p1["auto_nickname"] == "Midnight Craver"
+        assert p1["spending_nickname"] == "Midnight Craver"
+
+        # Save name, age, and custom nickname
+        upd = client.put(
+            "/preferences",
+            json={
+                "timezone": "Asia/Kolkata",
+                "review_time": "21:00",
+                "review_frequency": "daily",
+                "display_name": "Siddhant",
+                "age": 24,
+                "spending_nickname": "Late Night Foodie",
+            },
+        )
+        assert upd.status_code == 200
+        body = upd.json()
+        assert body["display_name"] == "Siddhant"
+        assert body["age"] == 24
+        assert body["spending_nickname"] == "Late Night Foodie"
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_bill_list_get_and_patch_items(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "patch.db"))
     monkeypatch.delenv("SARVAM_API_KEY", raising=False)
@@ -943,5 +987,49 @@ def test_income_natural_text_and_summary_separation(tmp_path, monkeypatch) -> No
         assert monthly["total_income"] == 20000.0
         assert monthly["total_spend"] == 150.0
         assert monthly["bill_count"] == 1
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_account_profile_name_age_and_spending_nickname(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "profile.db"))
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+    try:
+        # Auto nickname before any bills
+        p0 = client.get("/preferences").json()
+        assert p0["spending_nickname"] == "Fresh Starter"
+
+        # Add a late-night food delivery -> auto-nickname becomes Midnight Craver
+        client.post(
+            "/expenses",
+            json={
+                "merchant": "Swiggy",
+                "time": "23:30",
+                "items": [{"name": "Biryani", "amount": 350}],
+            },
+        )
+        p1 = client.get("/preferences").json()
+        assert p1["auto_nickname"] == "Midnight Craver"
+        assert p1["spending_nickname"] == "Midnight Craver"
+
+        # Save name, age, and custom nickname
+        upd = client.put(
+            "/preferences",
+            json={
+                "timezone": "Asia/Kolkata",
+                "review_time": "21:00",
+                "review_frequency": "daily",
+                "display_name": "Siddhant",
+                "age": 24,
+                "spending_nickname": "Late Night Foodie",
+            },
+        )
+        assert upd.status_code == 200
+        body = upd.json()
+        assert body["display_name"] == "Siddhant"
+        assert body["age"] == 24
+        assert body["spending_nickname"] == "Late Night Foodie"
     finally:
         app.dependency_overrides.clear()
