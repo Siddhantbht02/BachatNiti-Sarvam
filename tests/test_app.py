@@ -553,6 +553,13 @@ def test_phase5_merge_unmerge_unit_price_diff_and_patterns(tmp_path, monkeypatch
         assert client.patch(f"/patterns/{pid}", json={"bucket": "Essential", "reason_tag": "Staple"}).status_code == 200
         assert client.delete("/patterns").json()["deleted"] == 1
         assert client.get("/patterns").json()["patterns"] == []
+
+        # 4. Monthly stats endpoint returns daily graph & category breakdown
+        ms = client.get("/stats/monthly?month=2026-12").json()
+        assert ms["bill_count"] == 2
+        assert ms["total_spend"] == 260.0
+        assert len(ms["daily"]) == 2
+        assert ms["by_category"][0]["category"] == "grocery"
     finally:
         app.dependency_overrides.clear()
 
@@ -807,5 +814,12 @@ def test_phase5_merge_unmerge_unit_price_diff_and_patterns(tmp_path, monkeypatch
         assert client.patch(f"/patterns/{pid}", json={"bucket": "Essential", "reason_tag": "Staple"}).status_code == 200
         assert client.delete("/patterns").json()["deleted"] == 1
         assert client.get("/patterns").json()["patterns"] == []
+
+        # 4. Monthly stats endpoint returns daily graph & category breakdown
+        ms = client.get("/stats/monthly?month=2026-12").json()
+        assert ms["bill_count"] == 2
+        assert ms["total_spend"] == 260.0
+        assert len(ms["daily"]) == 2
+        assert ms["by_category"][0]["category"] == "grocery"
     finally:
         app.dependency_overrides.clear()

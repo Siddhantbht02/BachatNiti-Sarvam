@@ -773,6 +773,88 @@ def delete_learned_patterns(user_id: str, pattern_id: int | None = None) -> int:
         return cur.rowcount
 
 
+def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
+    with get_conn() as conn:
+        bill_row = conn.execute(
+            """
+            SELECT COUNT(*) AS bill_count, COALESCE(SUM(computed_total), 0) AS total_spend
+            FROM bills
+            WHERE user_id = ? AND month = ?
+            """,
+            (user_id, month),
+        ).fetchone()
+        daily_rows = conn.execute(
+            """
+            SELECT COALESCE(NULLIF(date, ''), substr(created_at, 1, 10)) AS day,
+                   COALESCE(SUM(computed_total), 0) AS amount
+            FROM bills
+            WHERE user_id = ? AND month = ?
+            GROUP BY day
+            ORDER BY day ASC
+            """,
+            (user_id, month),
+        ).fetchall()
+        cat_rows = conn.execute(
+            """
+            SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS amount
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ? AND b.month = ?
+            GROUP BY LOWER(bi.category)
+            ORDER BY amount DESC
+            """,
+            (user_id, month),
+        ).fetchall()
+    return {
+        "month": month,
+        "bill_count": int(bill_row["bill_count"]),
+        "total_spend": round(float(bill_row["total_spend"]), 2),
+        "daily": [{"day": r["day"], "amount": round(float(r["amount"]), 2)} for r in daily_rows],
+        "by_category": [{"category": r["category"], "amount": round(float(r["amount"]), 2)} for r in cat_rows],
+    }
+
+
+def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
+    with get_conn() as conn:
+        bill_row = conn.execute(
+            """
+            SELECT COUNT(*) AS bill_count, COALESCE(SUM(computed_total), 0) AS total_spend
+            FROM bills
+            WHERE user_id = ? AND month = ?
+            """,
+            (user_id, month),
+        ).fetchone()
+        daily_rows = conn.execute(
+            """
+            SELECT COALESCE(NULLIF(date, ''), substr(created_at, 1, 10)) AS day,
+                   COALESCE(SUM(computed_total), 0) AS amount
+            FROM bills
+            WHERE user_id = ? AND month = ?
+            GROUP BY day
+            ORDER BY day ASC
+            """,
+            (user_id, month),
+        ).fetchall()
+        cat_rows = conn.execute(
+            """
+            SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS amount
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ? AND b.month = ?
+            GROUP BY LOWER(bi.category)
+            ORDER BY amount DESC
+            """,
+            (user_id, month),
+        ).fetchall()
+    return {
+        "month": month,
+        "bill_count": int(bill_row["bill_count"]),
+        "total_spend": round(float(bill_row["total_spend"]), 2),
+        "daily": [{"day": r["day"], "amount": round(float(r["amount"]), 2)} for r in daily_rows],
+        "by_category": [{"category": r["category"], "amount": round(float(r["amount"]), 2)} for r in cat_rows],
+    }
+
+
 def create_baseline(
     user_id: str,
     label: str,

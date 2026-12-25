@@ -40,6 +40,7 @@ from db import (
     get_baseline,
     get_bill_with_details,
     get_items_for_month,
+    get_monthly_stats,
     get_past_verdicts_summary,
     get_pending_reviews,
     get_summary,
@@ -768,6 +769,15 @@ async def save_rule(
 @app.get("/summary")
 async def summary(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     return get_summary(str(user["id"]))
+
+
+@app.get("/stats/monthly")
+async def monthly_stats(
+    month: str | None = None,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    target_month = month or datetime.now(timezone.utc).strftime("%Y-%m")
+    return get_monthly_stats(str(user["id"]), target_month)
 
 
 @app.delete("/data")

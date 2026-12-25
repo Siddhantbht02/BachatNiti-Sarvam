@@ -529,6 +529,82 @@
       0%, 100% { height: 12px; }
       50% { height: 42px; }
     }
+
+    /* Monthly Charts */
+    .charts-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+
+    .chart-box {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 12px;
+      min-width: 0;
+    }
+
+    .chart-title {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--muted);
+      margin: 0 0 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .pie-wrap {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .pie-ring {
+      width: 108px;
+      height: 108px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .pie-legend {
+      display: grid;
+      gap: 6px;
+      flex: 1;
+      min-width: 130px;
+      font-size: 0.8rem;
+    }
+
+    .legend-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .legend-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--text-secondary);
+      text-transform: capitalize;
+    }
+
+    .legend-swatch {
+      width: 10px;
+      height: 10px;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    @media (max-width: 640px) {
+      .charts-grid { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
@@ -552,7 +628,8 @@
         </div>
         <div class="row" style="flex-shrink: 0;">
           <span id="auth-badge" class="badge">Not signed in</span>
-          <button id="account-btn" class="secondary hidden" onclick="toggleAccountView()">Account</button>
+          <button id="reviews-nav-btn" class="secondary hidden" onclick="switchView('reviews')">Reviews</button>
+          <button id="account-btn" class="secondary hidden" onclick="switchView('account')">Account</button>
         </div>
       </div>
     </header>
@@ -606,6 +683,21 @@
               <span class="ledger-lbl">Pending Reviews</span>
             </div>
           </div>
+
+          <div class="charts-grid">
+            <div class="chart-box">
+              <div class="chart-title">Daily Spend Graph</div>
+              <div id="daily-bar-chart" class="muted">No spend recorded this month yet.</div>
+            </div>
+            <div class="chart-box">
+              <div class="chart-title">Categories Pie Chart</div>
+              <div class="pie-wrap">
+                <div id="category-pie-chart" class="pie-ring" aria-label="Category spend pie chart"></div>
+                <div id="category-legend" class="pie-legend muted">No category data yet.</div>
+              </div>
+            </div>
+          </div>
+
           <div id="upload-status" class="status-line" role="status" aria-live="polite"></div>
         </section>
 
@@ -701,14 +793,17 @@
         </div>
       </section>
 
-      <!-- Scheduled Review Queue -->
-      <section class="card">
-        <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
-          <h2 style="margin: 0;">Scheduled Review Queue</h2>
-          <span id="review-window-badge" class="badge">Daily review</span>
-        </div>
-        <div id="pending-reviews-list" class="muted">No items pending review.</div>
-      </section>
+      </div>
+
+      <!-- REVIEWS VIEW (Opened from Top Bar Reviews button) -->
+      <div id="reviews-view" class="hidden" style="display: grid; gap: 16px;">
+        <section class="card">
+          <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+            <h2 style="margin: 0;">Pending Reviews &amp; Decisions</h2>
+            <span id="review-window-badge" class="badge">Daily review</span>
+          </div>
+          <div id="pending-reviews-list" class="muted">No items pending review.</div>
+        </section>
       </div>
 
       <!-- ACCOUNT VIEW (Your Ledger Summary, Rules, Schedule, Patterns, Merge, Sign Out) -->
@@ -937,24 +1032,27 @@
       }
     }
 
-    let showingAccount = false;
+    let currentView = "home";
     let activeRecorder = null;
     let activeStream = null;
     let activeAudioCtx = null;
     let waveRaf = null;
 
-    function goHome() {
+    function switchView(view) {
       closeAllSheets();
-      toggleAccountView(false);
+      currentView = view;
+      document.getElementById("home-view").classList.toggle("hidden", view !== "home");
+      document.getElementById("reviews-view").classList.toggle("hidden", view !== "reviews");
+      document.getElementById("account-view").classList.toggle("hidden", view !== "account");
+      document.getElementById("reviews-nav-btn").style.borderColor = view === "reviews" ? "var(--text)" : "";
+      document.getElementById("account-btn").style.borderColor = view === "account" ? "var(--text)" : "";
     }
 
-    function toggleAccountView(forceState) {
-      closeAllSheets();
-      showingAccount = typeof forceState === "boolean" ? forceState : !showingAccount;
-      document.getElementById("home-view").classList.toggle("hidden", showingAccount);
-      document.getElementById("account-view").classList.toggle("hidden", !showingAccount);
-      document.getElementById("account-btn").textContent = showingAccount ? "← Home" : "Account";
-    }
+    const goHome = () => switchView("home");
+    const toggleAccountView = (forceState) => {
+      if (typeof forceState === "boolean") switchView(forceState ? "account" : "home");
+      else switchView(currentView === "account" ? "home" : "account");
+    };
 
     function openSheet(sheetId) {
       closeAllSheets();
@@ -999,17 +1097,19 @@
       document.getElementById("auth-card").classList.toggle("hidden", signedIn);
       document.getElementById("app-shell").classList.toggle("hidden", !signedIn);
       document.getElementById("home-nav-btn").classList.toggle("hidden", !signedIn);
+      document.getElementById("reviews-nav-btn").classList.toggle("hidden", !signedIn);
       document.getElementById("account-btn").classList.toggle("hidden", !signedIn);
       document.getElementById("bottom-bar").classList.toggle("hidden", !signedIn);
       document.body.classList.toggle("has-bottom-bar", signedIn);
       const badge = document.getElementById("auth-badge");
       if (signedIn) {
         badge.classList.add("hidden");
-        toggleAccountView(false);
+        switchView("home");
         if (!document.getElementById("q-date").value) {
           document.getElementById("q-date").value = new Date().toISOString().slice(0, 10);
         }
         await loadSummary();
+        await loadMonthlyStats();
         await loadNamedBills();
         await loadRecentBills();
         await loadPendingReviews();
@@ -1381,6 +1481,7 @@
       document.getElementById("pref-tz").value = data.preferences.timezone;
       document.getElementById("pref-time").value = data.preferences.review_time;
       document.getElementById("m-pending").textContent = data.pending_count;
+      document.getElementById("reviews-nav-btn").textContent = data.pending_count ? `Reviews (${data.pending_count})` : "Reviews";
       const badge = document.getElementById("review-window-badge");
       badge.textContent = data.is_review_window
         ? `Review due (${data.pending_count})`
@@ -1672,6 +1773,63 @@
       setTimeout(() => recorder.stop(), 4000);
     }
 
+    const PIE_COLORS = ["#c8303a", "#faf8f9", "#8c93a0", "#5b6270", "#d97706", "#22c55e", "#38bdf8", "#a855f7"];
+
+    async function loadMonthlyStats() {
+      const currentMonth = new Date().toISOString().slice(0, 7);
+      const res = await fetch(`/stats/monthly?month=${encodeURIComponent(currentMonth)}`, { headers: authHeaders(false) });
+      if (!res.ok) return;
+      const st = await res.json();
+
+      // 1. Daily Spend SVG Bar Graph
+      const barBox = document.getElementById("daily-bar-chart");
+      if (!st.daily.length) {
+        barBox.innerHTML = `<div class="muted">No spend recorded this month yet.</div>`;
+      } else {
+        const maxAmt = Math.max(...st.daily.map(d => d.amount), 1);
+        const w = 280;
+        const h = 92;
+        const barW = Math.max(12, Math.floor((w - 16) / st.daily.length) - 6);
+        const bars = st.daily.map((d, i) => {
+          const bh = Math.max(6, Math.round((d.amount / maxAmt) * 64));
+          const x = 8 + i * (barW + 6);
+          const y = 72 - bh;
+          const fill = d.amount === maxAmt ? "#c8303a" : "#e5e5e4";
+          const label = d.day.slice(8, 10) || d.day;
+          return `<rect x="${x}" y="${y}" width="${barW}" height="${bh}" fill="${fill}"></rect>` +
+            `<text x="${x + barW / 2}" y="87" fill="#d6d6d5" font-size="9" text-anchor="middle">${escHtml(label)}</text>`;
+        }).join("");
+        barBox.innerHTML = `<svg viewBox="0 0 ${w} ${h}" style="width:100%; height:104px; display:block;" role="img" aria-label="Daily spend bar graph">${bars}</svg>`;
+      }
+
+      // 2. Category Pie Chart + Legend
+      const pieEl = document.getElementById("category-pie-chart");
+      const legEl = document.getElementById("category-legend");
+      if (!st.by_category.length) {
+        pieEl.style.background = "var(--surface)";
+        legEl.innerHTML = `<div class="muted">No category data yet.</div>`;
+      } else {
+        const total = st.by_category.reduce((s, c) => s + c.amount, 0) || 1;
+        let deg = 0;
+        const stops = st.by_category.map((c, idx) => {
+          const color = PIE_COLORS[idx % PIE_COLORS.length];
+          const slice = (c.amount / total) * 360;
+          const seg = `${color} ${deg.toFixed(1)}deg ${(deg + slice).toFixed(1)}deg`;
+          deg += slice;
+          return seg;
+        });
+        pieEl.style.background = `conic-gradient(${stops.join(", ")})`;
+        legEl.innerHTML = st.by_category.slice(0, 6).map((c, idx) => {
+          const color = PIE_COLORS[idx % PIE_COLORS.length];
+          const pct = Math.round((c.amount / total) * 100);
+          return `<div class="legend-row">
+            <span class="legend-label"><span class="legend-swatch" style="background:${color};"></span>${escHtml(c.category)}</span>
+            <span style="font-variant-numeric:tabular-nums;">₹${c.amount} (${pct}%)</span>
+          </div>`;
+        }).join("");
+      }
+    }
+
     async function loadRecentBills() {
       const box = document.getElementById("recent-bills-box");
       const res = await fetch("/bills", { headers: authHeaders(false) });
@@ -1684,6 +1842,7 @@
       document.getElementById("monthly-stats-month").textContent = currentMonth;
       document.getElementById("m-spend").textContent = `₹${Math.round(monthSpend * 100) / 100}`;
       document.getElementById("m-bills").textContent = monthBills.length;
+      await loadMonthlyStats();
 
       const bills = allBills.slice(0, 5);
       if (!bills.length) {
