@@ -954,7 +954,6 @@
             <h2 style="margin: 0;">Your Ledger Summary</h2>
             <div class="row">
               <button class="secondary" onclick="seedSampleData(this)">Load Sample Data</button>
-              <button class="secondary" onclick="signOut()">Sign Out</button>
             </div>
           </div>
           <div class="ledger-strip">
@@ -978,47 +977,6 @@
           <div id="recent-bills-box" style="margin-top: 14px;"></div>
         </section>
 
-        <section class="card">
-          <h2>Review Schedule &amp; Learned Patterns</h2>
-          <div class="grid-form" style="margin-bottom: 12px;">
-            <div>
-              <label for="pref-tz">Timezone</label>
-              <input id="pref-tz" value="Asia/Kolkata" />
-            </div>
-            <div>
-              <label for="pref-time">Daily Review Time</label>
-              <input id="pref-time" type="time" value="21:00" />
-            </div>
-            <div style="display: flex; align-items: end;">
-              <button class="secondary" onclick="savePreferences(this)" style="width: 100%;">Save Schedule</button>
-            </div>
-          </div>
-          <div id="pref-status" class="status-line"></div>
-
-          <div class="sub-section">
-            <h3 style="margin: 0 0 8px;">Learned Patterns</h3>
-            <div id="patterns-list" class="muted">No learned patterns yet.</div>
-          </div>
-
-          <div class="sub-section">
-            <h3>Merge Bills (Reversible)</h3>
-            <div class="grid-form">
-              <div>
-                <label for="merge-target">Target Monthly / Parent Bill ID</label>
-                <input id="merge-target" type="number" placeholder="e.g. 1" />
-              </div>
-              <div>
-                <label for="merge-children">Child Bill IDs (comma-separated)</label>
-                <input id="merge-children" placeholder="e.g. 2,3" />
-              </div>
-              <div style="display: flex; align-items: end;">
-                <button class="secondary" onclick="mergeBillsUI(this)" style="width: 100%;">Merge Bills</button>
-              </div>
-            </div>
-            <div id="merge-status" class="status-line"></div>
-          </div>
-        </section>
-
         <section class="card" style="margin-top: 24px; border-color: rgba(200, 48, 58, 0.4);">
           <h2>Danger Zone</h2>
           <p class="muted" style="margin: 0 0 14px;">
@@ -1027,6 +985,7 @@
           <div class="row">
             <button class="danger" onclick="resetPatterns(this)">Reset All Learned Patterns</button>
             <button class="danger" onclick="deleteAllData()">Delete All Data</button>
+            <button class="secondary" onclick="signOut()">Sign Out</button>
           </div>
         </section>
       </div>
@@ -1667,12 +1626,13 @@
       await loadPatterns();
     }
 
+    let currentPrefs = { timezone: "Asia/Kolkata", review_time: "21:00" };
+
     async function loadPendingReviews() {
       const res = await fetch("/reviews/pending", { headers: authHeaders(false) });
       if (!res.ok) return;
       const data = await res.json();
-      document.getElementById("pref-tz").value = data.preferences.timezone;
-      document.getElementById("pref-time").value = data.preferences.review_time;
+      currentPrefs = data.preferences || currentPrefs;
       const pName = data.preferences.display_name || "";
       const pAge = data.preferences.age;
       document.getElementById("prof-name").value = pName;
@@ -1760,8 +1720,8 @@
           method: "PUT",
           headers: authHeaders(true),
           body: JSON.stringify({
-            timezone: document.getElementById("pref-tz").value.trim() || "Asia/Kolkata",
-            review_time: document.getElementById("pref-time").value || "21:00",
+            timezone: currentPrefs.timezone || "Asia/Kolkata",
+            review_time: currentPrefs.review_time || "21:00",
             review_frequency: "daily",
             display_name: document.getElementById("prof-name").value.trim(),
             age: ageRaw ? Number(ageRaw) : null,
@@ -1791,10 +1751,11 @@
     }
 
     async function loadPatterns() {
+      const box = document.getElementById("patterns-list");
+      if (!box) return;
       const res = await fetch("/patterns", { headers: authHeaders(false) });
       if (!res.ok) return;
       const data = await res.json();
-      const box = document.getElementById("patterns-list");
       const byHour = data.by_hour || [];
       const patterns = data.patterns || [];
       const insights = data.insights || {};
