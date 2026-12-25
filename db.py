@@ -833,6 +833,98 @@ def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
     }
 
 
+def get_purchase_time_distribution(user_id: str) -> list[dict[str, Any]]:
+    """Aggregate item purchases by hour of day (0-23) and top category."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT b.time, LOWER(bi.category) AS category, bi.amount
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ? AND b.time != ''
+            """,
+            (user_id,),
+        ).fetchall()
+
+    by_hour: dict[int, dict[str, Any]] = {}
+    for r in rows:
+        parts = str(r["time"]).strip().split(":")
+        if len(parts) != 2:
+            continue
+        try:
+            hr = int(parts[0])
+        except ValueError:
+            continue
+        if not (0 <= hr <= 23):
+            continue
+        bucket = by_hour.setdefault(hr, {"count": 0, "amount": 0.0, "cats": {}})
+        bucket["count"] += 1
+        bucket["amount"] += float(r["amount"] or 0)
+        cat = str(r["category"] or "other")
+        bucket["cats"][cat] = bucket["cats"].get(cat, 0) + 1
+
+    out: list[dict[str, Any]] = []
+    for hr in sorted(by_hour):
+        info = by_hour[hr]
+        top_cat = max(info["cats"].items(), key=lambda kv: kv[1])[0]
+        out.append(
+            {
+                "hour": hr,
+                "label": f"{hr:02d}:00",
+                "count": info["count"],
+                "amount": round(info["amount"], 2),
+                "top_category": top_cat,
+            }
+        )
+    return out
+
+
+def get_purchase_time_distribution(user_id: str) -> list[dict[str, Any]]:
+    """Aggregate item purchases by hour of day (0-23) and top category."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT b.time, LOWER(bi.category) AS category, bi.amount
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ? AND b.time != ''
+            """,
+            (user_id,),
+        ).fetchall()
+
+    by_hour: dict[int, dict[str, Any]] = {}
+    for r in rows:
+        parts = str(r["time"]).strip().split(":")
+        if len(parts) != 2:
+            continue
+        try:
+            hr = int(parts[0])
+        except ValueError:
+            continue
+        if not (0 <= hr <= 23):
+            continue
+        bucket = by_hour.setdefault(hr, {"count": 0, "amount": 0.0, "cats": {}})
+        bucket["count"] += 1
+        bucket["amount"] += float(r["amount"] or 0)
+        cat = str(r["category"] or "other")
+        bucket["cats"][cat] = bucket["cats"].get(cat, 0) + 1
+
+    out: list[dict[str, Any]] = []
+    for hr in sorted(by_hour):
+        info = by_hour[hr]
+        top_cat = max(info["cats"].items(), key=lambda kv: kv[1])[0]
+        out.append(
+            {
+                "hour": hr,
+                "label": f"{hr:02d}:00",
+                "count": info["count"],
+                "amount": round(info["amount"], 2),
+                "top_category": top_cat,
+            }
+        )
+    return out
+
+
 def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
     with get_conn() as conn:
         bill_row = conn.execute(
@@ -891,6 +983,98 @@ def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
         "by_category": [{"category": r["category"], "amount": round(float(r["amount"]), 2)} for r in cat_rows],
         "bills_by_day": bills_by_day,
     }
+
+
+def get_purchase_time_distribution(user_id: str) -> list[dict[str, Any]]:
+    """Aggregate item purchases by hour of day (0-23) and top category."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT b.time, LOWER(bi.category) AS category, bi.amount
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ? AND b.time != ''
+            """,
+            (user_id,),
+        ).fetchall()
+
+    by_hour: dict[int, dict[str, Any]] = {}
+    for r in rows:
+        parts = str(r["time"]).strip().split(":")
+        if len(parts) != 2:
+            continue
+        try:
+            hr = int(parts[0])
+        except ValueError:
+            continue
+        if not (0 <= hr <= 23):
+            continue
+        bucket = by_hour.setdefault(hr, {"count": 0, "amount": 0.0, "cats": {}})
+        bucket["count"] += 1
+        bucket["amount"] += float(r["amount"] or 0)
+        cat = str(r["category"] or "other")
+        bucket["cats"][cat] = bucket["cats"].get(cat, 0) + 1
+
+    out: list[dict[str, Any]] = []
+    for hr in sorted(by_hour):
+        info = by_hour[hr]
+        top_cat = max(info["cats"].items(), key=lambda kv: kv[1])[0]
+        out.append(
+            {
+                "hour": hr,
+                "label": f"{hr:02d}:00",
+                "count": info["count"],
+                "amount": round(info["amount"], 2),
+                "top_category": top_cat,
+            }
+        )
+    return out
+
+
+def get_purchase_time_distribution(user_id: str) -> list[dict[str, Any]]:
+    """Aggregate item purchases by hour of day (0-23) and top category."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT b.time, LOWER(bi.category) AS category, bi.amount
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ? AND b.time != ''
+            """,
+            (user_id,),
+        ).fetchall()
+
+    by_hour: dict[int, dict[str, Any]] = {}
+    for r in rows:
+        parts = str(r["time"]).strip().split(":")
+        if len(parts) != 2:
+            continue
+        try:
+            hr = int(parts[0])
+        except ValueError:
+            continue
+        if not (0 <= hr <= 23):
+            continue
+        bucket = by_hour.setdefault(hr, {"count": 0, "amount": 0.0, "cats": {}})
+        bucket["count"] += 1
+        bucket["amount"] += float(r["amount"] or 0)
+        cat = str(r["category"] or "other")
+        bucket["cats"][cat] = bucket["cats"].get(cat, 0) + 1
+
+    out: list[dict[str, Any]] = []
+    for hr in sorted(by_hour):
+        info = by_hour[hr]
+        top_cat = max(info["cats"].items(), key=lambda kv: kv[1])[0]
+        out.append(
+            {
+                "hour": hr,
+                "label": f"{hr:02d}:00",
+                "count": info["count"],
+                "amount": round(info["amount"], 2),
+                "top_category": top_cat,
+            }
+        )
+    return out
 
 
 def create_baseline(

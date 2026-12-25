@@ -574,7 +574,9 @@ def test_demo_seed_populates_stats_and_reviews(tmp_path, monkeypatch) -> None:
         assert len(r.json()["seeded_bills"]) == 3
         assert client.get("/reviews/pending").json()["pending_count"] == 3
         assert client.get("/stats/monthly").json()["bill_count"] == 3
-        assert len(client.get("/patterns").json()["patterns"]) == 1
+        pat_data = client.get("/patterns").json()
+        assert len(pat_data["patterns"]) == 1
+        assert len(pat_data["by_hour"]) == 3
     finally:
         app.dependency_overrides.clear()
 
@@ -850,6 +852,8 @@ def test_demo_seed_populates_stats_and_reviews(tmp_path, monkeypatch) -> None:
         assert len(r.json()["seeded_bills"]) == 3
         assert client.get("/reviews/pending").json()["pending_count"] == 3
         assert client.get("/stats/monthly").json()["bill_count"] == 3
-        assert len(client.get("/patterns").json()["patterns"]) == 1
+        pat_data = client.get("/patterns").json()
+        assert len(pat_data["patterns"]) == 1
+        assert len(pat_data["by_hour"]) == 3
     finally:
         app.dependency_overrides.clear()

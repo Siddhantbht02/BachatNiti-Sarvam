@@ -43,6 +43,7 @@ from db import (
     get_monthly_stats,
     get_past_verdicts_summary,
     get_pending_reviews,
+    get_purchase_time_distribution,
     get_summary,
     get_user_preferences,
     init_db,
@@ -715,7 +716,11 @@ async def unmerge_user_bill(
 
 @app.get("/patterns")
 async def get_patterns(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
-    return {"patterns": list_learned_patterns(str(user["id"]))}
+    uid = str(user["id"])
+    return {
+        "patterns": list_learned_patterns(uid),
+        "by_hour": get_purchase_time_distribution(uid),
+    }
 
 
 @app.patch("/patterns/{pattern_id}")
