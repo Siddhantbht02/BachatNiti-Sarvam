@@ -160,6 +160,7 @@ def init_db() -> None:
             ("file_hash", "TEXT NOT NULL DEFAULT ''"),
             ("searchable_name", "TEXT NOT NULL DEFAULT ''"),
             ("merged_into_bill_id", "INTEGER DEFAULT NULL"),
+            ("entry_type", "TEXT NOT NULL DEFAULT 'expense'"),
         ):
             if col_def[0] not in cols:
                 conn.execute(f"ALTER TABLE bills ADD COLUMN {col_def[0]} {col_def[1]}")
@@ -210,8 +211,10 @@ def create_bill(
     stored_path: str = "",
     file_hash: str = "",
     searchable_name: str = "",
+    entry_type: str = "expense",
 ) -> int:
     derived_month = month or (date[:7] if len(date) >= 7 else datetime.now(timezone.utc).strftime("%Y-%m"))
+    clean_entry_type = "income" if str(entry_type).lower() == "income" else "expense"
     with get_conn() as conn:
         cur = conn.execute(
             """
@@ -219,8 +222,8 @@ def create_bill(
                 user_id, merchant, bill_type, date, time,
                 fees, taxes, discount, printed_total, computed_total, difference,
                 status, triage_source, is_replay, month,
-                original_filename, stored_path, file_hash, searchable_name, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?)
+                original_filename, stored_path, file_hash, searchable_name, entry_type, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 user_id,
@@ -241,6 +244,7 @@ def create_bill(
                 stored_path,
                 file_hash,
                 searchable_name,
+                clean_entry_type,
                 _now_iso(),
             ),
         )
@@ -722,7 +726,11 @@ def replace_rule_checks_for_bill(bill_id: int, checks: list[dict[str, Any]]) -> 
 def get_summary(user_id: str) -> dict[str, Any]:
     with get_conn() as conn:
         spend_row = conn.execute(
-            "SELECT COUNT(*) AS bill_count, COALESCE(SUM(computed_total), 0) AS total_spend FROM bills WHERE user_id = ?",
+            "SELECT COUNT(*) AS bill_count, COALESCE(SUM(computed_total), 0) AS total_spend FROM bills WHERE user_id = ? AND COALESCE(entry_type, 'expense') != 'income'",
+            (user_id,),
+        ).fetchone()
+        income_row = conn.execute(
+            "SELECT COALESCE(SUM(computed_total), 0) AS total_income FROM bills WHERE user_id = ? AND entry_type = 'income'",
             (user_id,),
         ).fetchone()
         regret_row = conn.execute(
@@ -751,6 +759,7 @@ def get_summary(user_id: str) -> dict[str, Any]:
     return {
         "bill_count": int(spend_row["bill_count"]),
         "total_spend": round(float(spend_row["total_spend"]), 2),
+        "total_income": round(float(income_row["total_income"]), 2),
         "items_not_worth_it": int(regret_row["count"]),
         "not_worth_it_spend": round(float(regret_row["amount"]), 2),
         "rules_kept": int(kept_row["kept_count"]),
@@ -881,7 +890,15 @@ def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
             """
             SELECT COUNT(*) AS bill_count, COALESCE(SUM(computed_total), 0) AS total_spend
             FROM bills
-            WHERE user_id = ? AND month = ?
+            WHERE user_id = ? AND month = ? AND COALESCE(entry_type, 'expense') != 'income'
+            """,
+            (user_id, month),
+        ).fetchone()
+        income_row = conn.execute(
+            """
+            SELECT COALESCE(SUM(computed_total), 0) AS total_income
+            FROM bills
+            WHERE user_id = ? AND month = ? AND entry_type = 'income'
             """,
             (user_id, month),
         ).fetchone()
@@ -890,7 +907,7 @@ def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
             SELECT COALESCE(NULLIF(date, ''), substr(created_at, 1, 10)) AS day,
                    COALESCE(SUM(computed_total), 0) AS amount
             FROM bills
-            WHERE user_id = ? AND month = ?
+            WHERE user_id = ? AND month = ? AND COALESCE(entry_type, 'expense') != 'income'
             GROUP BY day
             ORDER BY day ASC
             """,
@@ -901,7 +918,7 @@ def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
             SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS amount
             FROM bill_items bi
             JOIN bills b ON b.id = bi.bill_id
-            WHERE b.user_id = ? AND b.month = ?
+            WHERE b.user_id = ? AND b.month = ? AND COALESCE(b.entry_type, 'expense') != 'income'
             GROUP BY LOWER(bi.category)
             ORDER BY amount DESC
             """,
@@ -910,6 +927,7 @@ def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
         bill_details_rows = conn.execute(
             """
             SELECT b.id, b.merchant, b.time, b.computed_total,
+                   COALESCE(b.entry_type, 'expense') AS entry_type,
                    COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) AS day
             FROM bills b
             WHERE b.user_id = ? AND b.month = ?
@@ -929,6 +947,7 @@ def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
         "month": month,
         "bill_count": int(bill_row["bill_count"]),
         "total_spend": round(float(bill_row["total_spend"]), 2),
+        "total_income": round(float(income_row["total_income"]), 2),
         "daily": [{"day": r["day"], "amount": round(float(r["amount"]), 2)} for r in daily_rows],
         "by_category": [{"category": r["category"], "amount": round(float(r["amount"]), 2)} for r in cat_rows],
         "bills_by_day": bills_by_day,
@@ -943,7 +962,7 @@ def get_purchase_time_distribution(user_id: str) -> list[dict[str, Any]]:
             SELECT b.time, LOWER(bi.category) AS category, bi.amount
             FROM bill_items bi
             JOIN bills b ON b.id = bi.bill_id
-            WHERE b.user_id = ? AND b.time != ''
+            WHERE b.user_id = ? AND b.time != '' AND COALESCE(b.entry_type, 'expense') != 'income'
             """,
             (user_id,),
         ).fetchall()
@@ -1091,7 +1110,7 @@ def get_purchase_time_distribution(user_id: str) -> list[dict[str, Any]]:
             SELECT b.time, LOWER(bi.category) AS category, bi.amount
             FROM bill_items bi
             JOIN bills b ON b.id = bi.bill_id
-            WHERE b.user_id = ? AND b.time != ''
+            WHERE b.user_id = ? AND b.time != '' AND COALESCE(b.entry_type, 'expense') != 'income'
             """,
             (user_id,),
         ).fetchall()
@@ -1237,7 +1256,15 @@ def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
             """
             SELECT COUNT(*) AS bill_count, COALESCE(SUM(computed_total), 0) AS total_spend
             FROM bills
-            WHERE user_id = ? AND month = ?
+            WHERE user_id = ? AND month = ? AND COALESCE(entry_type, 'expense') != 'income'
+            """,
+            (user_id, month),
+        ).fetchone()
+        income_row = conn.execute(
+            """
+            SELECT COALESCE(SUM(computed_total), 0) AS total_income
+            FROM bills
+            WHERE user_id = ? AND month = ? AND entry_type = 'income'
             """,
             (user_id, month),
         ).fetchone()
@@ -1246,7 +1273,7 @@ def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
             SELECT COALESCE(NULLIF(date, ''), substr(created_at, 1, 10)) AS day,
                    COALESCE(SUM(computed_total), 0) AS amount
             FROM bills
-            WHERE user_id = ? AND month = ?
+            WHERE user_id = ? AND month = ? AND COALESCE(entry_type, 'expense') != 'income'
             GROUP BY day
             ORDER BY day ASC
             """,
@@ -1257,7 +1284,7 @@ def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
             SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS amount
             FROM bill_items bi
             JOIN bills b ON b.id = bi.bill_id
-            WHERE b.user_id = ? AND b.month = ?
+            WHERE b.user_id = ? AND b.month = ? AND COALESCE(b.entry_type, 'expense') != 'income'
             GROUP BY LOWER(bi.category)
             ORDER BY amount DESC
             """,
@@ -1266,6 +1293,7 @@ def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
         bill_details_rows = conn.execute(
             """
             SELECT b.id, b.merchant, b.time, b.computed_total,
+                   COALESCE(b.entry_type, 'expense') AS entry_type,
                    COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) AS day
             FROM bills b
             WHERE b.user_id = ? AND b.month = ?
@@ -1285,6 +1313,7 @@ def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
         "month": month,
         "bill_count": int(bill_row["bill_count"]),
         "total_spend": round(float(bill_row["total_spend"]), 2),
+        "total_income": round(float(income_row["total_income"]), 2),
         "daily": [{"day": r["day"], "amount": round(float(r["amount"]), 2)} for r in daily_rows],
         "by_category": [{"category": r["category"], "amount": round(float(r["amount"]), 2)} for r in cat_rows],
         "bills_by_day": bills_by_day,
@@ -1299,7 +1328,7 @@ def get_purchase_time_distribution(user_id: str) -> list[dict[str, Any]]:
             SELECT b.time, LOWER(bi.category) AS category, bi.amount
             FROM bill_items bi
             JOIN bills b ON b.id = bi.bill_id
-            WHERE b.user_id = ? AND b.time != ''
+            WHERE b.user_id = ? AND b.time != '' AND COALESCE(b.entry_type, 'expense') != 'income'
             """,
             (user_id,),
         ).fetchall()
@@ -1447,7 +1476,7 @@ def get_purchase_time_distribution(user_id: str) -> list[dict[str, Any]]:
             SELECT b.time, LOWER(bi.category) AS category, bi.amount
             FROM bill_items bi
             JOIN bills b ON b.id = bi.bill_id
-            WHERE b.user_id = ? AND b.time != ''
+            WHERE b.user_id = ? AND b.time != '' AND COALESCE(b.entry_type, 'expense') != 'income'
             """,
             (user_id,),
         ).fetchall()

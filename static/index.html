@@ -761,6 +761,10 @@
               <span class="ledger-lbl">Spent This Month</span>
             </div>
             <div class="ledger-metric">
+              <span class="ledger-val" style="color: var(--ok);" id="m-income">+₹0</span>
+              <span class="ledger-lbl">Income This Month</span>
+            </div>
+            <div class="ledger-metric">
               <span class="ledger-val" id="m-bills">0</span>
               <span class="ledger-lbl">Bills This Month</span>
             </div>
@@ -909,6 +913,10 @@
               <span class="ledger-lbl">Total Spend (<span id="sum-bills">0</span> bills)</span>
             </div>
             <div class="ledger-metric">
+              <span class="ledger-val" style="color: var(--ok);" id="sum-income">+₹0</span>
+              <span class="ledger-lbl">Total Income</span>
+            </div>
+            <div class="ledger-metric">
               <span class="ledger-val" id="sum-kept">0</span>
               <span class="ledger-lbl">Rules Kept</span>
             </div>
@@ -1004,26 +1012,34 @@
   <!-- Sheet Backdrop -->
   <div id="sheet-backdrop" class="sheet-backdrop" onclick="closeAllSheets()"></div>
 
-  <!-- Bottom Sheet 1: Type Expense -->
-  <div id="sheet-type" class="bottom-sheet" role="dialog" aria-modal="true" aria-label="Type Expense">
+  <!-- Bottom Sheet 1: Type Expense / Income -->
+  <div id="sheet-type" class="bottom-sheet" role="dialog" aria-modal="true" aria-label="Type Expense or Income">
     <div class="bottom-sheet-inner">
       <div class="sheet-head">
-        <h2 style="margin: 0;">Type Expense</h2>
+        <h2 style="margin: 0;">Type Expense / Income</h2>
         <button type="button" class="secondary" onclick="closeAllSheets()">Close</button>
       </div>
       <form onsubmit="event.preventDefault(); quickAddExpense(document.getElementById('q-submit-btn'));">
         <div style="margin-bottom: 10px;">
-          <label for="q-name">Expense / Item</label>
-          <input id="q-name" placeholder="e.g. Milk &amp; Bread or Brownie" />
+          <label for="q-name">Expense or Income (type naturally)</label>
+          <input id="q-name" placeholder="e.g. today got 20000 salary or Milk 120" />
         </div>
         <div class="grid-form" style="margin-bottom: 12px;">
           <div>
             <label for="q-amount">Amount (₹)</label>
-            <input id="q-amount" type="number" step="0.01" placeholder="149" />
+            <input id="q-amount" type="number" step="0.01" placeholder="Optional if in text" />
           </div>
           <div>
-            <label for="q-merchant">Merchant (optional)</label>
-            <input id="q-merchant" placeholder="e.g. Blinkit / Swiggy" />
+            <label for="q-entry-type">Type</label>
+            <select id="q-entry-type">
+              <option value="auto">Auto-detect</option>
+              <option value="expense">Expense</option>
+              <option value="income">Income (+₹)</option>
+            </select>
+          </div>
+          <div>
+            <label for="q-merchant">Source / Merchant</label>
+            <input id="q-merchant" placeholder="e.g. Blinkit / Salary" />
           </div>
           <div>
             <label for="q-date">Date</label>
@@ -1035,7 +1051,7 @@
           </div>
         </div>
         <div class="row">
-          <button id="q-submit-btn" type="submit" style="flex: 1;">Save Expense</button>
+          <button id="q-submit-btn" type="submit" style="flex: 1;">Save Entry</button>
           <button type="button" class="secondary" onclick="runReplay('demo_bill_1', this)">Demo Bill 1</button>
           <button type="button" class="secondary" onclick="runReplay('demo_bill_2', this)">Demo Bill 2</button>
         </div>
@@ -1250,6 +1266,7 @@
       if (res.status === 401) { setToken(""); return; }
       const s = await res.json();
       document.getElementById("sum-spend").textContent = `₹${s.total_spend}`;
+      document.getElementById("sum-income").textContent = `+₹${s.total_income || 0}`;
       document.getElementById("sum-bills").textContent = s.bill_count;
       document.getElementById("sum-kept").textContent = s.rules_kept;
       document.getElementById("sum-saved").textContent = `~₹${s.estimated_not_spent}`;
@@ -1977,16 +1994,20 @@
         box.innerHTML = `<div class="muted">No expenses on ${escHtml(dayStr)}.</div>`;
         return;
       }
-      box.innerHTML = `<div style="font-weight:600; margin-bottom:6px;">Expenses on ${escHtml(dayStr)}</div>` +
-        dayBills.map(b => `
+      box.innerHTML = `<div style="font-weight:600; margin-bottom:6px;">Entries on ${escHtml(dayStr)}</div>` +
+        dayBills.map(b => {
+          const isInc = b.entry_type === "income";
+          const amtText = isInc ? `+₹${b.computed_total}` : `₹${b.computed_total}`;
+          const amtStyle = isInc ? "font-variant-numeric:tabular-nums; color:var(--ok); font-weight:700;" : "font-variant-numeric:tabular-nums;";
+          return `
           <div style="padding:6px 0; border-top:1px solid var(--border);">
             <div class="row" style="justify-content:space-between;">
-              <strong>${escHtml(b.merchant)}</strong>
-              <span style="font-variant-numeric:tabular-nums;">₹${b.computed_total}</span>
+              <strong>${escHtml(b.merchant)}${isInc ? ` <span class="badge ok">Income</span>` : ""}</strong>
+              <span style="${amtStyle}">${amtText}</span>
             </div>
-            <div class="muted">${(b.items || []).map(i => `${escHtml(i.name)} (₹${i.amount} · ${escHtml(i.category)})`).join(", ")}</div>
-          </div>
-        `).join("");
+            <div class="muted">${(b.items || []).map(i => `${escHtml(i.name)} (${isInc ? "+" : ""}₹${i.amount} · ${escHtml(i.category)})`).join(", ")}</div>
+          </div>`;
+        }).join("");
     }
 
     async function loadMonthlyStats() {
@@ -1995,6 +2016,7 @@
       if (!res.ok) return;
       const st = await res.json();
       cachedMonthlyStats = st;
+      document.getElementById("m-income").textContent = `+₹${st.total_income || 0}`;
 
       // 1. Daily Spend Calendar Heatmap (Low = Blue, High = Red)
       const barBox = document.getElementById("daily-bar-chart");
@@ -2082,7 +2104,7 @@
       const data = await res.json();
       const allBills = data.bills || [];
       const currentMonth = new Date().toISOString().slice(0, 7);
-      const monthBills = allBills.filter(b => (b.month || (b.date || "").slice(0, 7)) === currentMonth);
+      const monthBills = allBills.filter(b => (b.month || (b.date || "").slice(0, 7)) === currentMonth && b.entry_type !== "income");
       const monthSpend = monthBills.reduce((acc, b) => acc + Number(b.computed_total || 0), 0);
       document.getElementById("monthly-stats-month").textContent = currentMonth;
       document.getElementById("m-spend").textContent = `₹${Math.round(monthSpend * 100) / 100}`;
@@ -2094,18 +2116,21 @@
         box.innerHTML = "";
         return;
       }
-      box.innerHTML = `<div class="muted" style="margin-bottom: 6px;">Recent Bills</div>` +
+      box.innerHTML = `<div class="muted" style="margin-bottom: 6px;">Recent Entries</div>` +
         `<div class="bills-list">` +
-        bills.map(b => `
+        bills.map(b => {
+          const isInc = b.entry_type === "income";
+          return `
           <button type="button" class="bill-history-btn ${currentBill && currentBill.id === b.id ? "active" : ""}" onclick="openBill(${b.id})">
             <span>
               <strong>${escHtml(b.merchant)}</strong>
               <span class="muted" style="margin-left: 6px;">${escHtml(b.date || b.month || "")}</span>
+              ${isInc ? `<span class="badge ok" style="margin-left: 6px;">Income</span>` : ""}
               ${b.saved_name ? `<span class="badge ok" style="margin-left: 6px;">${escHtml(b.saved_name)}</span>` : ""}
             </span>
-            <span style="font-variant-numeric: tabular-nums; font-weight: 700;">₹${b.computed_total}</span>
-          </button>
-        `).join("") +
+            <span style="font-variant-numeric: tabular-nums; font-weight: 700; ${isInc ? "color: var(--ok);" : ""}">${isInc ? "+" : ""}₹${b.computed_total}</span>
+          </button>`;
+        }).join("") +
         `</div>`;
     }
 
@@ -2122,28 +2147,40 @@
       await withBusy(btn, async () => {
         const name = document.getElementById("q-name").value.trim();
         const amount = Number(document.getElementById("q-amount").value || 0);
+        const entryType = document.getElementById("q-entry-type").value;
         const status = document.getElementById("upload-status");
-        if (!name || amount <= 0) {
-          status.textContent = "Enter an item name and amount greater than 0.";
+        if (!name) {
+          status.textContent = "Enter an expense or income description (e.g. today got 20000 salary).";
           return;
         }
-        status.textContent = "Auto-categorising and checking for impulse flags...";
+        status.textContent = "Saving & auto-categorising...";
         const cmpVal = document.getElementById("compare-bill-select").value;
+        const payload = {
+          merchant: document.getElementById("q-merchant").value.trim() || "Quick Expense",
+          date: document.getElementById("q-date").value,
+          time: document.getElementById("q-time").value.trim(),
+          entry_type: entryType,
+          compare_with_bill_id: cmpVal ? Number(cmpVal) : null,
+        };
+        if (amount > 0) {
+          payload.items = [{ name, amount, quantity: 1 }];
+        } else {
+          payload.text = name;
+        }
         const res = await fetch("/expenses", {
           method: "POST",
           headers: authHeaders(true),
-          body: JSON.stringify({
-            merchant: document.getElementById("q-merchant").value.trim() || "Quick Expense",
-            date: document.getElementById("q-date").value,
-            time: document.getElementById("q-time").value.trim(),
-            items: [{ name, amount, quantity: 1 }],
-            compare_with_bill_id: cmpVal ? Number(cmpVal) : null,
-          }),
+          body: JSON.stringify(payload),
         });
         const bill = await res.json();
+        if (!res.ok) {
+          status.textContent = bill.detail || "Could not save entry. Include an amount > 0.";
+          return;
+        }
         status.textContent = "";
         document.getElementById("q-name").value = "";
         document.getElementById("q-amount").value = "";
+        document.getElementById("q-entry-type").value = "auto";
         closeAllSheets();
         toggleAccountView(false);
         renderBill(bill);

@@ -585,6 +585,46 @@ def test_demo_seed_populates_stats_and_reviews(tmp_path, monkeypatch) -> None:
         app.dependency_overrides.clear()
 
 
+def test_income_natural_text_and_summary_separation(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "income.db"))
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+    try:
+        inc_resp = client.post(
+            "/expenses",
+            json={"text": "today god 20000 salary"},
+        )
+        assert inc_resp.status_code == 200
+        inc = inc_resp.json()
+        assert inc["entry_type"] == "income"
+        assert inc["computed_total"] == 20000.0
+        assert inc["items"][0]["bucket"] == "Income"
+        assert inc["items"][0]["category"] == "income"
+        assert inc["items"][0]["review_status"] == "none"
+
+        exp_resp = client.post(
+            "/expenses",
+            json={"text": "Cold Coffee 150"},
+        )
+        assert exp_resp.status_code == 200
+        exp = exp_resp.json()
+        assert exp["entry_type"] == "expense"
+        assert exp["computed_total"] == 150.0
+
+        summary = client.get("/summary").json()
+        assert summary["total_income"] == 20000.0
+        assert summary["total_spend"] == 150.0
+        assert summary["bill_count"] == 1
+
+        monthly = client.get("/stats/monthly").json()
+        assert monthly["total_income"] == 20000.0
+        assert monthly["total_spend"] == 150.0
+        assert monthly["bill_count"] == 1
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_bill_list_get_and_patch_items(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "patch.db"))
     monkeypatch.delenv("SARVAM_API_KEY", raising=False)
@@ -863,5 +903,45 @@ def test_demo_seed_populates_stats_and_reviews(tmp_path, monkeypatch) -> None:
         assert "Impulsive/Luxury" not in pat_data["insights"]["weekly_fact"]
         assert "₹" in pat_data["insights"]["weekly_fact"]
         assert len(pat_data["insights"]["advice"]) >= 1
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_income_natural_text_and_summary_separation(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "income.db"))
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+    try:
+        inc_resp = client.post(
+            "/expenses",
+            json={"text": "today god 20000 salary"},
+        )
+        assert inc_resp.status_code == 200
+        inc = inc_resp.json()
+        assert inc["entry_type"] == "income"
+        assert inc["computed_total"] == 20000.0
+        assert inc["items"][0]["bucket"] == "Income"
+        assert inc["items"][0]["category"] == "income"
+        assert inc["items"][0]["review_status"] == "none"
+
+        exp_resp = client.post(
+            "/expenses",
+            json={"text": "Cold Coffee 150"},
+        )
+        assert exp_resp.status_code == 200
+        exp = exp_resp.json()
+        assert exp["entry_type"] == "expense"
+        assert exp["computed_total"] == 150.0
+
+        summary = client.get("/summary").json()
+        assert summary["total_income"] == 20000.0
+        assert summary["total_spend"] == 150.0
+        assert summary["bill_count"] == 1
+
+        monthly = client.get("/stats/monthly").json()
+        assert monthly["total_income"] == 20000.0
+        assert monthly["total_spend"] == 150.0
+        assert monthly["bill_count"] == 1
     finally:
         app.dependency_overrides.clear()

@@ -200,7 +200,9 @@ class QuickExpenseRequest(BaseModel):
     bill_type: str = "food_delivery"
     date: str = ""
     time: str = ""
-    items: list[QuickExpenseItem] = Field(min_length=1)
+    entry_type: str = "auto"  # auto | expense | income
+    text: str = ""
+    items: list[QuickExpenseItem] = Field(default_factory=list)
     compare_with_bill_id: int | None = None
 
 
@@ -311,11 +313,25 @@ async def _finalize_bill(
         bill_type=parsed.get("bill_type", "food_delivery"),
         total=totals["computed_total"] or parsed.get("printed_total", 0.0),
     )
-    triaged_items, triage_source = await pick_items_to_ask(
-        items=parsed["items"],
-        bill_time=parsed.get("time", ""),
-        past_verdicts=get_past_verdicts_summary(user_id),
-    )
+    entry_type = parsed.get("entry_type", "expense")
+    if entry_type == "income":
+        triaged_items = [
+            {
+                **it,
+                "category": "income",
+                "bucket": "Income",
+                "review_status": "none",
+                "flagged": False,
+            }
+            for it in parsed["items"]
+        ]
+        triage_source = "income"
+    else:
+        triaged_items, triage_source = await pick_items_to_ask(
+            items=parsed["items"],
+            bill_time=parsed.get("time", ""),
+            past_verdicts=get_past_verdicts_summary(user_id),
+        )
     bill_id = create_bill(
         user_id=user_id,
         merchant=parsed["merchant"],
@@ -335,14 +351,16 @@ async def _finalize_bill(
         stored_path=stored_path,
         file_hash=file_hash,
         searchable_name=searchable_name,
+        entry_type=entry_type,
     )
-    rule_results = evaluate_rules_for_bill(
-        bill_type=parsed.get("bill_type", "food_delivery"),
-        bill_time=parsed.get("time", ""),
-        items=triaged_items,
-        rules=get_active_rules(user_id),
-    )
-    replace_rule_checks_for_bill(bill_id, rule_results)
+    if entry_type != "income":
+        rule_results = evaluate_rules_for_bill(
+            bill_type=parsed.get("bill_type", "food_delivery"),
+            bill_time=parsed.get("time", ""),
+            items=triaged_items,
+            rules=get_active_rules(user_id),
+        )
+        replace_rule_checks_for_bill(bill_id, rule_results)
 
     bill = get_bill_with_details(bill_id, user_id)
     if bill:
@@ -977,23 +995,112 @@ async def delete_all_user_data(user: dict[str, Any] = Depends(get_current_user))
     return {"status": "deleted"}
 
 
+_INCOME_KEYWORDS = (
+    "salary",
+    "income",
+    "received",
+    "credited",
+    "earned",
+    "bonus",
+    "stipend",
+    "freelance",
+    "refund",
+    "cashback",
+    "allowance",
+    "pocket money",
+    "dividend",
+    "profit",
+    "wages",
+    "paycheck",
+    "got paid",
+    "got ",
+    "god ",
+)
+
+
+def _detect_entry_type(text: str, explicit_type: str = "auto") -> str:
+    if explicit_type in {"income", "expense"}:
+        return explicit_type
+    low = f" {text.strip().lower()} "
+    if text.strip().startswith("+") or any(kw in low for kw in _INCOME_KEYWORDS):
+        return "income"
+    return "expense"
+
+
+def _parse_quick_text_entry(text: str, explicit_type: str = "auto") -> dict[str, Any]:
+    import re
+
+    raw = text.strip()
+    entry_type = _detect_entry_type(raw, explicit_type)
+    amt_match = re.search(r"[+]?\s*(?:₹|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d+)?)", raw, flags=re.IGNORECASE)
+    amount = float(amt_match.group(1).replace(",", "")) if amt_match else 0.0
+
+    cleaned = raw
+    if amt_match:
+        cleaned = (cleaned[: amt_match.start()] + " " + cleaned[amt_match.end() :]).strip()
+    cleaned = re.sub(
+        r"\b(today|got|god|received|credited|earned|spent|paid|bought|for|on|of|rs|inr|my|i)\b",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"[₹+]+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.-")
+    label = cleaned.title() if cleaned else ("Salary / Income" if entry_type == "income" else "Quick Expense")
+
+    return {
+        "name": label,
+        "amount": amount,
+        "entry_type": entry_type,
+        "has_today": "today" in raw.lower(),
+    }
+
+
 @app.post("/expenses")
 async def quick_add_expense(
     body: QuickExpenseRequest,
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Quickly enter expenses; auto-categorises and flags impulsive items via Sarvam Prism."""
+    """Quickly enter expenses or income; auto-detects income and auto-categorises expenses."""
     raw_items = [i.model_dump() for i in body.items]
+    entry_type = body.entry_type if body.entry_type in {"income", "expense"} else "auto"
+    merchant = body.merchant
+    date = body.date
+    bill_type = body.bill_type
+
+    if body.text.strip() and not raw_items:
+        parsed_text = _parse_quick_text_entry(body.text, entry_type)
+        if parsed_text["amount"] <= 0:
+            raise HTTPException(status_code=400, detail="Could not find an amount > 0 in the text.")
+        entry_type = parsed_text["entry_type"]
+        raw_items = [{"name": parsed_text["name"], "quantity": 1, "amount": parsed_text["amount"], "category": "income" if entry_type == "income" else "other"}]
+        if merchant in {"", "Quick Expense"}:
+            merchant = parsed_text["name"]
+        if not date and parsed_text["has_today"]:
+            date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    else:
+        if not raw_items:
+            raise HTTPException(status_code=400, detail="Provide at least one item or a text description.")
+        if entry_type == "auto":
+            combined = f"{merchant} " + " ".join(i.get("name", "") for i in raw_items)
+            entry_type = _detect_entry_type(combined, "auto")
+
+    if entry_type == "income":
+        bill_type = "income"
+        if merchant == "Quick Expense":
+            merchant = raw_items[0].get("name") or "Income"
+
     parsed = {
-        "merchant": body.merchant,
-        "bill_type": body.bill_type,
-        "date": body.date,
+        "merchant": merchant,
+        "bill_type": bill_type,
+        "date": date,
         "time": body.time,
         "fees": 0.0,
         "taxes": 0.0,
         "discount": 0.0,
         "printed_total": sum(i["amount"] for i in raw_items),
         "items": raw_items,
+        "entry_type": entry_type,
     }
     return await _finalize_bill(
         user_id=str(user["id"]),
