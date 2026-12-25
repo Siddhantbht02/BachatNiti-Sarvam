@@ -911,7 +911,6 @@
               <span class="ledger-lbl">Estimated Not Spent</span>
             </div>
           </div>
-          <div id="active-rules-box" style="margin-top: 12px;"></div>
           <div id="recent-bills-box" style="margin-top: 14px;"></div>
         </section>
 
@@ -1248,14 +1247,6 @@
       document.getElementById("sum-bills").textContent = s.bill_count;
       document.getElementById("sum-kept").textContent = s.rules_kept;
       document.getElementById("sum-saved").textContent = `~₹${s.estimated_not_spent}`;
-
-      const rulesBox = document.getElementById("active-rules-box");
-      if (!s.active_rules.length) {
-        rulesBox.innerHTML = `<div class="muted">No active rules yet. Audit a bill below to create your first rule.</div>`;
-      } else {
-        rulesBox.innerHTML = `<div class="muted" style="margin-bottom: 6px;">Active Rules</div>` +
-          s.active_rules.map(r => `<span class="badge ok" style="margin: 2px 6px 2px 0;">${escHtml(r.category)}: ${escHtml(r.condition)}${r.time_window ? " (" + escHtml(r.time_window) + ")" : ""}</span>`).join("");
-      }
     }
 
     async function postBillForm(form, statusMsg, btn) {
@@ -1669,13 +1660,22 @@
       const box = document.getElementById("patterns-list");
       const byHour = data.by_hour || [];
       const patterns = data.patterns || [];
+      const insights = data.insights || {};
 
-      if (!patterns.length && !byHour.length) {
+      if (!patterns.length && !byHour.length && !insights.weekly_fact) {
         box.innerHTML = `<div class="muted">No learned patterns yet.</div>`;
         return;
       }
 
       let html = "";
+      if (insights.weekly_fact) {
+        html += `<div class="audit-item" style="padding-top:0; border-top:none;"><strong>Weekly Fact:</strong> <span class="muted">${escHtml(insights.weekly_fact)}</span></div>`;
+      }
+      if (insights.advice && insights.advice.length) {
+        html += insights.advice.map(tip =>
+          `<div class="audit-item"><strong>Advice:</strong> <span class="muted">${escHtml(tip)}</span></div>`
+        ).join("");
+      }
       if (byHour.length) {
         // Build 24-hour smooth cubic Bezier SVG line graph
         const countsByHour = Object.fromEntries(byHour.map(h => [h.hour, h]));

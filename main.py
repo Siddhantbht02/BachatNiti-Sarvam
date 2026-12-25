@@ -44,6 +44,7 @@ from db import (
     get_past_verdicts_summary,
     get_pending_reviews,
     get_purchase_time_distribution,
+    get_spending_insights,
     get_summary,
     get_user_preferences,
     init_db,
@@ -720,6 +721,7 @@ async def get_patterns(user: dict[str, Any] = Depends(get_current_user)) -> dict
     return {
         "patterns": list_learned_patterns(uid),
         "by_hour": get_purchase_time_distribution(uid),
+        "insights": get_spending_insights(uid),
     }
 
 

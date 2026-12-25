@@ -348,6 +348,108 @@ def list_bills(user_id: str) -> list[dict[str, Any]]:
         return out
 
 
+def get_spending_insights(user_id: str) -> dict[str, Any]:
+    """Compute weekly impulsive spend fact and actionable advice from learned patterns."""
+    from datetime import timedelta
+
+    cutoff_date = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d")
+    with get_conn() as conn:
+        imp_rows = conn.execute(
+            """
+            SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS amount, COUNT(*) AS cnt
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ?
+              AND bi.bucket IN ('Impulsive', 'Luxury')
+              AND COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) >= ?
+            GROUP BY LOWER(bi.category)
+            ORDER BY amount DESC
+            """,
+            (user_id, cutoff_date),
+        ).fetchall()
+
+    weekly_impulsive_total = round(sum(float(r["amount"] or 0) for r in imp_rows), 2)
+    top_cat = imp_rows[0]["category"] if imp_rows else ""
+    top_cat_amt = round(float(imp_rows[0]["amount"] or 0), 2) if imp_rows else 0.0
+    fact = (
+        f"This week you spent ₹{weekly_impulsive_total} on Impulsive/Luxury items (highest: {top_cat} ₹{top_cat_amt})."
+        if weekly_impulsive_total > 0
+        else "No Impulsive or Luxury spending recorded in the last 7 days."
+    )
+
+    patterns = list_learned_patterns(user_id)
+    by_hour = get_purchase_time_distribution(user_id)
+    peak = max(by_hour, key=lambda h: h["count"]) if by_hour else None
+
+    advice: list[str] = []
+    for p in patterns[:3]:
+        if p["bucket"] in {"Impulsive", "Luxury"}:
+            advice.append(
+                f"Pattern spotted: '{p['item_pattern']}' ({p['category']}, {p['hit_count']}x, reason: {p['reason_tag']}) — consider skipping or setting a limit on it."
+            )
+    if peak:
+        advice.append(
+            f"Peak buying window is around {peak['label']} ({peak['top_category']}, ₹{peak['amount']}) — pause before checking out at that hour."
+        )
+
+    return {
+        "weekly_impulsive_total": weekly_impulsive_total,
+        "weekly_fact": fact,
+        "advice": advice,
+    }
+
+
+def get_spending_insights(user_id: str) -> dict[str, Any]:
+    """Compute weekly impulsive spend fact and actionable advice from learned patterns."""
+    from datetime import timedelta
+
+    cutoff_date = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d")
+    with get_conn() as conn:
+        imp_rows = conn.execute(
+            """
+            SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS amount, COUNT(*) AS cnt
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ?
+              AND bi.bucket IN ('Impulsive', 'Luxury')
+              AND COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) >= ?
+            GROUP BY LOWER(bi.category)
+            ORDER BY amount DESC
+            """,
+            (user_id, cutoff_date),
+        ).fetchall()
+
+    weekly_impulsive_total = round(sum(float(r["amount"] or 0) for r in imp_rows), 2)
+    top_cat = imp_rows[0]["category"] if imp_rows else ""
+    top_cat_amt = round(float(imp_rows[0]["amount"] or 0), 2) if imp_rows else 0.0
+    fact = (
+        f"This week you spent ₹{weekly_impulsive_total} on Impulsive/Luxury items (highest: {top_cat} ₹{top_cat_amt})."
+        if weekly_impulsive_total > 0
+        else "No Impulsive or Luxury spending recorded in the last 7 days."
+    )
+
+    patterns = list_learned_patterns(user_id)
+    by_hour = get_purchase_time_distribution(user_id)
+    peak = max(by_hour, key=lambda h: h["count"]) if by_hour else None
+
+    advice: list[str] = []
+    for p in patterns[:3]:
+        if p["bucket"] in {"Impulsive", "Luxury"}:
+            advice.append(
+                f"Pattern spotted: '{p['item_pattern']}' ({p['category']}, {p['hit_count']}x, reason: {p['reason_tag']}) — consider skipping or setting a limit on it."
+            )
+    if peak:
+        advice.append(
+            f"Peak buying window is around {peak['label']} ({peak['top_category']}, ₹{peak['amount']}) — pause before checking out at that hour."
+        )
+
+    return {
+        "weekly_impulsive_total": weekly_impulsive_total,
+        "weekly_fact": fact,
+        "advice": advice,
+    }
+
+
 def update_bill_items_and_totals(
     bill_id: int,
     user_id: str,
@@ -879,6 +981,108 @@ def get_purchase_time_distribution(user_id: str) -> list[dict[str, Any]]:
     return out
 
 
+def get_spending_insights(user_id: str) -> dict[str, Any]:
+    """Compute weekly impulsive spend fact and actionable advice from learned patterns."""
+    from datetime import timedelta
+
+    cutoff_date = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d")
+    with get_conn() as conn:
+        imp_rows = conn.execute(
+            """
+            SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS amount, COUNT(*) AS cnt
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ?
+              AND bi.bucket IN ('Impulsive', 'Luxury')
+              AND COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) >= ?
+            GROUP BY LOWER(bi.category)
+            ORDER BY amount DESC
+            """,
+            (user_id, cutoff_date),
+        ).fetchall()
+
+    weekly_impulsive_total = round(sum(float(r["amount"] or 0) for r in imp_rows), 2)
+    top_cat = imp_rows[0]["category"] if imp_rows else ""
+    top_cat_amt = round(float(imp_rows[0]["amount"] or 0), 2) if imp_rows else 0.0
+    fact = (
+        f"This week you spent ₹{weekly_impulsive_total} on Impulsive/Luxury items (highest: {top_cat} ₹{top_cat_amt})."
+        if weekly_impulsive_total > 0
+        else "No Impulsive or Luxury spending recorded in the last 7 days."
+    )
+
+    patterns = list_learned_patterns(user_id)
+    by_hour = get_purchase_time_distribution(user_id)
+    peak = max(by_hour, key=lambda h: h["count"]) if by_hour else None
+
+    advice: list[str] = []
+    for p in patterns[:3]:
+        if p["bucket"] in {"Impulsive", "Luxury"}:
+            advice.append(
+                f"Pattern spotted: '{p['item_pattern']}' ({p['category']}, {p['hit_count']}x, reason: {p['reason_tag']}) — consider skipping or setting a limit on it."
+            )
+    if peak:
+        advice.append(
+            f"Peak buying window is around {peak['label']} ({peak['top_category']}, ₹{peak['amount']}) — pause before checking out at that hour."
+        )
+
+    return {
+        "weekly_impulsive_total": weekly_impulsive_total,
+        "weekly_fact": fact,
+        "advice": advice,
+    }
+
+
+def get_spending_insights(user_id: str) -> dict[str, Any]:
+    """Compute weekly impulsive spend fact and actionable advice from learned patterns."""
+    from datetime import timedelta
+
+    cutoff_date = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d")
+    with get_conn() as conn:
+        imp_rows = conn.execute(
+            """
+            SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS amount, COUNT(*) AS cnt
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ?
+              AND bi.bucket IN ('Impulsive', 'Luxury')
+              AND COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) >= ?
+            GROUP BY LOWER(bi.category)
+            ORDER BY amount DESC
+            """,
+            (user_id, cutoff_date),
+        ).fetchall()
+
+    weekly_impulsive_total = round(sum(float(r["amount"] or 0) for r in imp_rows), 2)
+    top_cat = imp_rows[0]["category"] if imp_rows else ""
+    top_cat_amt = round(float(imp_rows[0]["amount"] or 0), 2) if imp_rows else 0.0
+    fact = (
+        f"This week you spent ₹{weekly_impulsive_total} on Impulsive/Luxury items (highest: {top_cat} ₹{top_cat_amt})."
+        if weekly_impulsive_total > 0
+        else "No Impulsive or Luxury spending recorded in the last 7 days."
+    )
+
+    patterns = list_learned_patterns(user_id)
+    by_hour = get_purchase_time_distribution(user_id)
+    peak = max(by_hour, key=lambda h: h["count"]) if by_hour else None
+
+    advice: list[str] = []
+    for p in patterns[:3]:
+        if p["bucket"] in {"Impulsive", "Luxury"}:
+            advice.append(
+                f"Pattern spotted: '{p['item_pattern']}' ({p['category']}, {p['hit_count']}x, reason: {p['reason_tag']}) — consider skipping or setting a limit on it."
+            )
+    if peak:
+        advice.append(
+            f"Peak buying window is around {peak['label']} ({peak['top_category']}, ₹{peak['amount']}) — pause before checking out at that hour."
+        )
+
+    return {
+        "weekly_impulsive_total": weekly_impulsive_total,
+        "weekly_fact": fact,
+        "advice": advice,
+    }
+
+
 def get_purchase_time_distribution(user_id: str) -> list[dict[str, Any]]:
     """Aggregate item purchases by hour of day (0-23) and top category."""
     with get_conn() as conn:
@@ -923,6 +1127,108 @@ def get_purchase_time_distribution(user_id: str) -> list[dict[str, Any]]:
             }
         )
     return out
+
+
+def get_spending_insights(user_id: str) -> dict[str, Any]:
+    """Compute weekly impulsive spend fact and actionable advice from learned patterns."""
+    from datetime import timedelta
+
+    cutoff_date = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d")
+    with get_conn() as conn:
+        imp_rows = conn.execute(
+            """
+            SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS amount, COUNT(*) AS cnt
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ?
+              AND bi.bucket IN ('Impulsive', 'Luxury')
+              AND COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) >= ?
+            GROUP BY LOWER(bi.category)
+            ORDER BY amount DESC
+            """,
+            (user_id, cutoff_date),
+        ).fetchall()
+
+    weekly_impulsive_total = round(sum(float(r["amount"] or 0) for r in imp_rows), 2)
+    top_cat = imp_rows[0]["category"] if imp_rows else ""
+    top_cat_amt = round(float(imp_rows[0]["amount"] or 0), 2) if imp_rows else 0.0
+    fact = (
+        f"This week you spent ₹{weekly_impulsive_total} on Impulsive/Luxury items (highest: {top_cat} ₹{top_cat_amt})."
+        if weekly_impulsive_total > 0
+        else "No Impulsive or Luxury spending recorded in the last 7 days."
+    )
+
+    patterns = list_learned_patterns(user_id)
+    by_hour = get_purchase_time_distribution(user_id)
+    peak = max(by_hour, key=lambda h: h["count"]) if by_hour else None
+
+    advice: list[str] = []
+    for p in patterns[:3]:
+        if p["bucket"] in {"Impulsive", "Luxury"}:
+            advice.append(
+                f"Pattern spotted: '{p['item_pattern']}' ({p['category']}, {p['hit_count']}x, reason: {p['reason_tag']}) — consider skipping or setting a limit on it."
+            )
+    if peak:
+        advice.append(
+            f"Peak buying window is around {peak['label']} ({peak['top_category']}, ₹{peak['amount']}) — pause before checking out at that hour."
+        )
+
+    return {
+        "weekly_impulsive_total": weekly_impulsive_total,
+        "weekly_fact": fact,
+        "advice": advice,
+    }
+
+
+def get_spending_insights(user_id: str) -> dict[str, Any]:
+    """Compute weekly impulsive spend fact and actionable advice from learned patterns."""
+    from datetime import timedelta
+
+    cutoff_date = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d")
+    with get_conn() as conn:
+        imp_rows = conn.execute(
+            """
+            SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS amount, COUNT(*) AS cnt
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ?
+              AND bi.bucket IN ('Impulsive', 'Luxury')
+              AND COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) >= ?
+            GROUP BY LOWER(bi.category)
+            ORDER BY amount DESC
+            """,
+            (user_id, cutoff_date),
+        ).fetchall()
+
+    weekly_impulsive_total = round(sum(float(r["amount"] or 0) for r in imp_rows), 2)
+    top_cat = imp_rows[0]["category"] if imp_rows else ""
+    top_cat_amt = round(float(imp_rows[0]["amount"] or 0), 2) if imp_rows else 0.0
+    fact = (
+        f"This week you spent ₹{weekly_impulsive_total} on Impulsive/Luxury items (highest: {top_cat} ₹{top_cat_amt})."
+        if weekly_impulsive_total > 0
+        else "No Impulsive or Luxury spending recorded in the last 7 days."
+    )
+
+    patterns = list_learned_patterns(user_id)
+    by_hour = get_purchase_time_distribution(user_id)
+    peak = max(by_hour, key=lambda h: h["count"]) if by_hour else None
+
+    advice: list[str] = []
+    for p in patterns[:3]:
+        if p["bucket"] in {"Impulsive", "Luxury"}:
+            advice.append(
+                f"Pattern spotted: '{p['item_pattern']}' ({p['category']}, {p['hit_count']}x, reason: {p['reason_tag']}) — consider skipping or setting a limit on it."
+            )
+    if peak:
+        advice.append(
+            f"Peak buying window is around {peak['label']} ({peak['top_category']}, ₹{peak['amount']}) — pause before checking out at that hour."
+        )
+
+    return {
+        "weekly_impulsive_total": weekly_impulsive_total,
+        "weekly_fact": fact,
+        "advice": advice,
+    }
 
 
 def get_monthly_stats(user_id: str, month: str) -> dict[str, Any]:
@@ -1031,6 +1337,108 @@ def get_purchase_time_distribution(user_id: str) -> list[dict[str, Any]]:
     return out
 
 
+def get_spending_insights(user_id: str) -> dict[str, Any]:
+    """Compute weekly impulsive spend fact and actionable advice from learned patterns."""
+    from datetime import timedelta
+
+    cutoff_date = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d")
+    with get_conn() as conn:
+        imp_rows = conn.execute(
+            """
+            SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS amount, COUNT(*) AS cnt
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ?
+              AND bi.bucket IN ('Impulsive', 'Luxury')
+              AND COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) >= ?
+            GROUP BY LOWER(bi.category)
+            ORDER BY amount DESC
+            """,
+            (user_id, cutoff_date),
+        ).fetchall()
+
+    weekly_impulsive_total = round(sum(float(r["amount"] or 0) for r in imp_rows), 2)
+    top_cat = imp_rows[0]["category"] if imp_rows else ""
+    top_cat_amt = round(float(imp_rows[0]["amount"] or 0), 2) if imp_rows else 0.0
+    fact = (
+        f"This week you spent ₹{weekly_impulsive_total} on Impulsive/Luxury items (highest: {top_cat} ₹{top_cat_amt})."
+        if weekly_impulsive_total > 0
+        else "No Impulsive or Luxury spending recorded in the last 7 days."
+    )
+
+    patterns = list_learned_patterns(user_id)
+    by_hour = get_purchase_time_distribution(user_id)
+    peak = max(by_hour, key=lambda h: h["count"]) if by_hour else None
+
+    advice: list[str] = []
+    for p in patterns[:3]:
+        if p["bucket"] in {"Impulsive", "Luxury"}:
+            advice.append(
+                f"Pattern spotted: '{p['item_pattern']}' ({p['category']}, {p['hit_count']}x, reason: {p['reason_tag']}) — consider skipping or setting a limit on it."
+            )
+    if peak:
+        advice.append(
+            f"Peak buying window is around {peak['label']} ({peak['top_category']}, ₹{peak['amount']}) — pause before checking out at that hour."
+        )
+
+    return {
+        "weekly_impulsive_total": weekly_impulsive_total,
+        "weekly_fact": fact,
+        "advice": advice,
+    }
+
+
+def get_spending_insights(user_id: str) -> dict[str, Any]:
+    """Compute weekly impulsive spend fact and actionable advice from learned patterns."""
+    from datetime import timedelta
+
+    cutoff_date = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d")
+    with get_conn() as conn:
+        imp_rows = conn.execute(
+            """
+            SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS amount, COUNT(*) AS cnt
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ?
+              AND bi.bucket IN ('Impulsive', 'Luxury')
+              AND COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) >= ?
+            GROUP BY LOWER(bi.category)
+            ORDER BY amount DESC
+            """,
+            (user_id, cutoff_date),
+        ).fetchall()
+
+    weekly_impulsive_total = round(sum(float(r["amount"] or 0) for r in imp_rows), 2)
+    top_cat = imp_rows[0]["category"] if imp_rows else ""
+    top_cat_amt = round(float(imp_rows[0]["amount"] or 0), 2) if imp_rows else 0.0
+    fact = (
+        f"This week you spent ₹{weekly_impulsive_total} on Impulsive/Luxury items (highest: {top_cat} ₹{top_cat_amt})."
+        if weekly_impulsive_total > 0
+        else "No Impulsive or Luxury spending recorded in the last 7 days."
+    )
+
+    patterns = list_learned_patterns(user_id)
+    by_hour = get_purchase_time_distribution(user_id)
+    peak = max(by_hour, key=lambda h: h["count"]) if by_hour else None
+
+    advice: list[str] = []
+    for p in patterns[:3]:
+        if p["bucket"] in {"Impulsive", "Luxury"}:
+            advice.append(
+                f"Pattern spotted: '{p['item_pattern']}' ({p['category']}, {p['hit_count']}x, reason: {p['reason_tag']}) — consider skipping or setting a limit on it."
+            )
+    if peak:
+        advice.append(
+            f"Peak buying window is around {peak['label']} ({peak['top_category']}, ₹{peak['amount']}) — pause before checking out at that hour."
+        )
+
+    return {
+        "weekly_impulsive_total": weekly_impulsive_total,
+        "weekly_fact": fact,
+        "advice": advice,
+    }
+
+
 def get_purchase_time_distribution(user_id: str) -> list[dict[str, Any]]:
     """Aggregate item purchases by hour of day (0-23) and top category."""
     with get_conn() as conn:
@@ -1077,6 +1485,108 @@ def get_purchase_time_distribution(user_id: str) -> list[dict[str, Any]]:
     return out
 
 
+def get_spending_insights(user_id: str) -> dict[str, Any]:
+    """Compute weekly impulsive spend fact and actionable advice from learned patterns."""
+    from datetime import timedelta
+
+    cutoff_date = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d")
+    with get_conn() as conn:
+        imp_rows = conn.execute(
+            """
+            SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS amount, COUNT(*) AS cnt
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ?
+              AND bi.bucket IN ('Impulsive', 'Luxury')
+              AND COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) >= ?
+            GROUP BY LOWER(bi.category)
+            ORDER BY amount DESC
+            """,
+            (user_id, cutoff_date),
+        ).fetchall()
+
+    weekly_impulsive_total = round(sum(float(r["amount"] or 0) for r in imp_rows), 2)
+    top_cat = imp_rows[0]["category"] if imp_rows else ""
+    top_cat_amt = round(float(imp_rows[0]["amount"] or 0), 2) if imp_rows else 0.0
+    fact = (
+        f"This week you spent ₹{weekly_impulsive_total} on Impulsive/Luxury items (highest: {top_cat} ₹{top_cat_amt})."
+        if weekly_impulsive_total > 0
+        else "No Impulsive or Luxury spending recorded in the last 7 days."
+    )
+
+    patterns = list_learned_patterns(user_id)
+    by_hour = get_purchase_time_distribution(user_id)
+    peak = max(by_hour, key=lambda h: h["count"]) if by_hour else None
+
+    advice: list[str] = []
+    for p in patterns[:3]:
+        if p["bucket"] in {"Impulsive", "Luxury"}:
+            advice.append(
+                f"Pattern spotted: '{p['item_pattern']}' ({p['category']}, {p['hit_count']}x, reason: {p['reason_tag']}) — consider skipping or setting a limit on it."
+            )
+    if peak:
+        advice.append(
+            f"Peak buying window is around {peak['label']} ({peak['top_category']}, ₹{peak['amount']}) — pause before checking out at that hour."
+        )
+
+    return {
+        "weekly_impulsive_total": weekly_impulsive_total,
+        "weekly_fact": fact,
+        "advice": advice,
+    }
+
+
+def get_spending_insights(user_id: str) -> dict[str, Any]:
+    """Compute weekly impulsive spend fact and actionable advice from learned patterns."""
+    from datetime import timedelta
+
+    cutoff_date = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d")
+    with get_conn() as conn:
+        imp_rows = conn.execute(
+            """
+            SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS amount, COUNT(*) AS cnt
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ?
+              AND bi.bucket IN ('Impulsive', 'Luxury')
+              AND COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) >= ?
+            GROUP BY LOWER(bi.category)
+            ORDER BY amount DESC
+            """,
+            (user_id, cutoff_date),
+        ).fetchall()
+
+    weekly_impulsive_total = round(sum(float(r["amount"] or 0) for r in imp_rows), 2)
+    top_cat = imp_rows[0]["category"] if imp_rows else ""
+    top_cat_amt = round(float(imp_rows[0]["amount"] or 0), 2) if imp_rows else 0.0
+    fact = (
+        f"This week you spent ₹{weekly_impulsive_total} on Impulsive/Luxury items (highest: {top_cat} ₹{top_cat_amt})."
+        if weekly_impulsive_total > 0
+        else "No Impulsive or Luxury spending recorded in the last 7 days."
+    )
+
+    patterns = list_learned_patterns(user_id)
+    by_hour = get_purchase_time_distribution(user_id)
+    peak = max(by_hour, key=lambda h: h["count"]) if by_hour else None
+
+    advice: list[str] = []
+    for p in patterns[:3]:
+        if p["bucket"] in {"Impulsive", "Luxury"}:
+            advice.append(
+                f"Pattern spotted: '{p['item_pattern']}' ({p['category']}, {p['hit_count']}x, reason: {p['reason_tag']}) — consider skipping or setting a limit on it."
+            )
+    if peak:
+        advice.append(
+            f"Peak buying window is around {peak['label']} ({peak['top_category']}, ₹{peak['amount']}) — pause before checking out at that hour."
+        )
+
+    return {
+        "weekly_impulsive_total": weekly_impulsive_total,
+        "weekly_fact": fact,
+        "advice": advice,
+    }
+
+
 def create_baseline(
     user_id: str,
     label: str,
@@ -1109,6 +1619,108 @@ def list_baselines(user_id: str) -> list[dict[str, Any]]:
         d["items"] = json.loads(d.pop("items_json") or "[]")
         out.append(d)
     return out
+
+
+def get_spending_insights(user_id: str) -> dict[str, Any]:
+    """Compute weekly impulsive spend fact and actionable advice from learned patterns."""
+    from datetime import timedelta
+
+    cutoff_date = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d")
+    with get_conn() as conn:
+        imp_rows = conn.execute(
+            """
+            SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS amount, COUNT(*) AS cnt
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ?
+              AND bi.bucket IN ('Impulsive', 'Luxury')
+              AND COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) >= ?
+            GROUP BY LOWER(bi.category)
+            ORDER BY amount DESC
+            """,
+            (user_id, cutoff_date),
+        ).fetchall()
+
+    weekly_impulsive_total = round(sum(float(r["amount"] or 0) for r in imp_rows), 2)
+    top_cat = imp_rows[0]["category"] if imp_rows else ""
+    top_cat_amt = round(float(imp_rows[0]["amount"] or 0), 2) if imp_rows else 0.0
+    fact = (
+        f"This week you spent ₹{weekly_impulsive_total} on Impulsive/Luxury items (highest: {top_cat} ₹{top_cat_amt})."
+        if weekly_impulsive_total > 0
+        else "No Impulsive or Luxury spending recorded in the last 7 days."
+    )
+
+    patterns = list_learned_patterns(user_id)
+    by_hour = get_purchase_time_distribution(user_id)
+    peak = max(by_hour, key=lambda h: h["count"]) if by_hour else None
+
+    advice: list[str] = []
+    for p in patterns[:3]:
+        if p["bucket"] in {"Impulsive", "Luxury"}:
+            advice.append(
+                f"Pattern spotted: '{p['item_pattern']}' ({p['category']}, {p['hit_count']}x, reason: {p['reason_tag']}) — consider skipping or setting a limit on it."
+            )
+    if peak:
+        advice.append(
+            f"Peak buying window is around {peak['label']} ({peak['top_category']}, ₹{peak['amount']}) — pause before checking out at that hour."
+        )
+
+    return {
+        "weekly_impulsive_total": weekly_impulsive_total,
+        "weekly_fact": fact,
+        "advice": advice,
+    }
+
+
+def get_spending_insights(user_id: str) -> dict[str, Any]:
+    """Compute weekly impulsive spend fact and actionable advice from learned patterns."""
+    from datetime import timedelta
+
+    cutoff_date = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d")
+    with get_conn() as conn:
+        imp_rows = conn.execute(
+            """
+            SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS amount, COUNT(*) AS cnt
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ?
+              AND bi.bucket IN ('Impulsive', 'Luxury')
+              AND COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) >= ?
+            GROUP BY LOWER(bi.category)
+            ORDER BY amount DESC
+            """,
+            (user_id, cutoff_date),
+        ).fetchall()
+
+    weekly_impulsive_total = round(sum(float(r["amount"] or 0) for r in imp_rows), 2)
+    top_cat = imp_rows[0]["category"] if imp_rows else ""
+    top_cat_amt = round(float(imp_rows[0]["amount"] or 0), 2) if imp_rows else 0.0
+    fact = (
+        f"This week you spent ₹{weekly_impulsive_total} on Impulsive/Luxury items (highest: {top_cat} ₹{top_cat_amt})."
+        if weekly_impulsive_total > 0
+        else "No Impulsive or Luxury spending recorded in the last 7 days."
+    )
+
+    patterns = list_learned_patterns(user_id)
+    by_hour = get_purchase_time_distribution(user_id)
+    peak = max(by_hour, key=lambda h: h["count"]) if by_hour else None
+
+    advice: list[str] = []
+    for p in patterns[:3]:
+        if p["bucket"] in {"Impulsive", "Luxury"}:
+            advice.append(
+                f"Pattern spotted: '{p['item_pattern']}' ({p['category']}, {p['hit_count']}x, reason: {p['reason_tag']}) — consider skipping or setting a limit on it."
+            )
+    if peak:
+        advice.append(
+            f"Peak buying window is around {peak['label']} ({peak['top_category']}, ₹{peak['amount']}) — pause before checking out at that hour."
+        )
+
+    return {
+        "weekly_impulsive_total": weekly_impulsive_total,
+        "weekly_fact": fact,
+        "advice": advice,
+    }
 
 
 def get_baseline(baseline_id: int, user_id: str) -> dict[str, Any] | None:
