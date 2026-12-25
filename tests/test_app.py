@@ -490,6 +490,73 @@ def test_phase4_preferences_snooze_skip_transcribe_and_followup(tmp_path, monkey
         app.dependency_overrides.clear()
 
 
+def test_phase5_merge_unmerge_unit_price_diff_and_patterns(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "p5.db"))
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+
+    try:
+        # 1. Create two bills and merge child into parent -> summary never double-counts
+        b1 = client.post(
+            "/expenses",
+            json={"merchant": "BigBasket", "date": "2026-12-01", "items": [{"name": "Milk", "quantity": 2, "amount": 120}]},
+        ).json()
+        b2 = client.post(
+            "/expenses",
+            json={"merchant": "Corner Store", "date": "2026-12-02", "items": [{"name": "Milk", "quantity": 2, "amount": 140}]},
+        ).json()
+
+        before_sum = client.get("/summary").json()["total_spend"]
+        assert before_sum == 260.0
+
+        merged = client.post("/bills/merge", json={"target_bill_id": b1["id"], "child_bill_ids": [b2["id"]]}).json()
+        assert merged["combined_total"] == 260.0
+        assert client.get("/summary").json()["total_spend"] == 260.0
+
+        # Unmerge cleanly reverses it
+        unmerged = client.post(f"/bills/{b2['id']}/unmerge")
+        assert unmerged.status_code == 200
+        assert client.get("/summary").json()["total_spend"] == 260.0
+
+        # 2. Unit price & category diff comparison
+        b3 = client.post(
+            "/expenses",
+            json={
+                "merchant": "BigBasket Jan",
+                "date": "2027-01-01",
+                "items": [{"name": "Milk", "quantity": 2, "amount": 160}],
+                "compare_with_bill_id": b1["id"],
+            },
+        ).json()
+        cmp = b3["comparison"]
+        assert cmp["extra_amount"] == 40.0
+        assert cmp["extra_items"][0]["cause"] == "unit_price_increase"
+        assert cmp["extra_items"][0]["unit_price_diff"] == 20.0
+        assert "grocery" in cmp["by_category"]
+
+        # 3. Learned patterns: answer once -> pattern recorded -> suggested on next bill -> editable & resettable
+        client.post(
+            "/answers",
+            json={"bill_id": b1["id"], "item_id": b1["items"][0]["id"], "worth_it": "Yes", "text": "daily staple"},
+        )
+        patterns = client.get("/patterns").json()["patterns"]
+        assert len(patterns) == 1
+        pid = patterns[0]["id"]
+
+        b4 = client.post(
+            "/expenses",
+            json={"merchant": "Milk Repeat", "date": "2027-01-05", "items": [{"name": "Milk", "amount": 70}]},
+        ).json()
+        assert len(b4["pattern_suggestions"]) == 1
+
+        assert client.patch(f"/patterns/{pid}", json={"bucket": "Essential", "reason_tag": "Staple"}).status_code == 200
+        assert client.delete("/patterns").json()["deleted"] == 1
+        assert client.get("/patterns").json()["patterns"] == []
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_bill_list_get_and_patch_items(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "patch.db"))
     monkeypatch.delenv("SARVAM_API_KEY", raising=False)
@@ -673,5 +740,72 @@ def test_phase4_preferences_snooze_skip_transcribe_and_followup(tmp_path, monkey
             )
             assert stt.status_code == 200
             assert stt.json()["transcript"] == "bahut tired tha"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_phase5_merge_unmerge_unit_price_diff_and_patterns(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "p5.db"))
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+
+    try:
+        # 1. Create two bills and merge child into parent -> summary never double-counts
+        b1 = client.post(
+            "/expenses",
+            json={"merchant": "BigBasket", "date": "2026-12-01", "items": [{"name": "Milk", "quantity": 2, "amount": 120}]},
+        ).json()
+        b2 = client.post(
+            "/expenses",
+            json={"merchant": "Corner Store", "date": "2026-12-02", "items": [{"name": "Milk", "quantity": 2, "amount": 140}]},
+        ).json()
+
+        before_sum = client.get("/summary").json()["total_spend"]
+        assert before_sum == 260.0
+
+        merged = client.post("/bills/merge", json={"target_bill_id": b1["id"], "child_bill_ids": [b2["id"]]}).json()
+        assert merged["combined_total"] == 260.0
+        assert client.get("/summary").json()["total_spend"] == 260.0
+
+        # Unmerge cleanly reverses it
+        unmerged = client.post(f"/bills/{b2['id']}/unmerge")
+        assert unmerged.status_code == 200
+        assert client.get("/summary").json()["total_spend"] == 260.0
+
+        # 2. Unit price & category diff comparison
+        b3 = client.post(
+            "/expenses",
+            json={
+                "merchant": "BigBasket Jan",
+                "date": "2027-01-01",
+                "items": [{"name": "Milk", "quantity": 2, "amount": 160}],
+                "compare_with_bill_id": b1["id"],
+            },
+        ).json()
+        cmp = b3["comparison"]
+        assert cmp["extra_amount"] == 40.0
+        assert cmp["extra_items"][0]["cause"] == "unit_price_increase"
+        assert cmp["extra_items"][0]["unit_price_diff"] == 20.0
+        assert "grocery" in cmp["by_category"]
+
+        # 3. Learned patterns: answer once -> pattern recorded -> suggested on next bill -> editable & resettable
+        client.post(
+            "/answers",
+            json={"bill_id": b1["id"], "item_id": b1["items"][0]["id"], "worth_it": "Yes", "text": "daily staple"},
+        )
+        patterns = client.get("/patterns").json()["patterns"]
+        assert len(patterns) == 1
+        pid = patterns[0]["id"]
+
+        b4 = client.post(
+            "/expenses",
+            json={"merchant": "Milk Repeat", "date": "2027-01-05", "items": [{"name": "Milk", "amount": 70}]},
+        ).json()
+        assert len(b4["pattern_suggestions"]) == 1
+
+        assert client.patch(f"/patterns/{pid}", json={"bucket": "Essential", "reason_tag": "Staple"}).status_code == 200
+        assert client.delete("/patterns").json()["deleted"] == 1
+        assert client.get("/patterns").json()["patterns"] == []
     finally:
         app.dependency_overrides.clear()

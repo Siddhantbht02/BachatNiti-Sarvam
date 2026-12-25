@@ -115,6 +115,18 @@ def init_db() -> None:
                 updated_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS learned_patterns (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                item_pattern TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'other',
+                bucket TEXT NOT NULL DEFAULT 'Impulsive',
+                reason_tag TEXT NOT NULL DEFAULT 'Other',
+                hit_count INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL,
+                UNIQUE(user_id, item_pattern)
+            );
+
             CREATE TABLE IF NOT EXISTS rules (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id TEXT NOT NULL,
@@ -651,6 +663,114 @@ def delete_user_data(user_id: str) -> None:
         conn.execute("DELETE FROM rules WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM bills WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM monthly_baselines WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM learned_patterns WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM user_preferences WHERE user_id = ?", (user_id,))
+
+
+def merge_bills(user_id: str, target_bill_id: int, child_bill_ids: list[int]) -> dict[str, Any]:
+    """Group child bills into target_bill_id reversibly without double-counting."""
+    with get_conn() as conn:
+        target = conn.execute(
+            "SELECT * FROM bills WHERE id = ? AND user_id = ?",
+            (target_bill_id, user_id),
+        ).fetchone()
+        if not target:
+            raise ValueError("Target bill not found")
+
+        valid_children = [cid for cid in child_bill_ids if cid != target_bill_id]
+        if not valid_children:
+            raise ValueError("Provide at least one distinct child bill to merge")
+
+        placeholders = ",".join("?" for _ in valid_children)
+        conn.execute(
+            f"UPDATE bills SET merged_into_bill_id = ? WHERE user_id = ? AND id IN ({placeholders})",
+            (target_bill_id, user_id, *valid_children),
+        )
+        merged_rows = conn.execute(
+            "SELECT id, merchant, computed_total FROM bills WHERE user_id = ? AND merged_into_bill_id = ?",
+            (user_id, target_bill_id),
+        ).fetchall()
+        merged_sum = round(float(target["computed_total"]) + sum(float(r["computed_total"]) for r in merged_rows), 2)
+    return {
+        "target_bill_id": target_bill_id,
+        "merged_children": [dict(r) for r in merged_rows],
+        "combined_total": merged_sum,
+    }
+
+
+def unmerge_bill(user_id: str, child_bill_id: int) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE bills SET merged_into_bill_id = NULL WHERE id = ? AND user_id = ? AND merged_into_bill_id IS NOT NULL",
+            (child_bill_id, user_id),
+        )
+        return cur.rowcount > 0
+
+
+def record_learned_pattern(
+    user_id: str,
+    item_name: str,
+    category: str,
+    bucket: str,
+    reason_tag: str,
+) -> None:
+    pattern = (item_name or "").strip().lower()
+    if not pattern:
+        return
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO learned_patterns (user_id, item_pattern, category, bucket, reason_tag, hit_count, updated_at)
+            VALUES (?, ?, ?, ?, ?, 1, ?)
+            ON CONFLICT(user_id, item_pattern) DO UPDATE SET
+                category = excluded.category,
+                bucket = excluded.bucket,
+                reason_tag = excluded.reason_tag,
+                hit_count = learned_patterns.hit_count + 1,
+                updated_at = excluded.updated_at
+            """,
+            (user_id, pattern, category, bucket, reason_tag, _now_iso()),
+        )
+
+
+def list_learned_patterns(user_id: str) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM learned_patterns WHERE user_id = ? ORDER BY hit_count DESC, id DESC",
+            (user_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def update_learned_pattern(
+    pattern_id: int,
+    user_id: str,
+    category: str | None = None,
+    bucket: str | None = None,
+    reason_tag: str | None = None,
+) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            UPDATE learned_patterns
+            SET category = COALESCE(?, category),
+                bucket = COALESCE(?, bucket),
+                reason_tag = COALESCE(?, reason_tag),
+                updated_at = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (category, bucket, reason_tag, _now_iso(), pattern_id, user_id),
+        )
+        return cur.rowcount > 0
+
+
+def delete_learned_patterns(user_id: str, pattern_id: int | None = None) -> int:
+    with get_conn() as conn:
+        if pattern_id is not None:
+            cur = conn.execute("DELETE FROM learned_patterns WHERE id = ? AND user_id = ?", (pattern_id, user_id))
+        else:
+            cur = conn.execute("DELETE FROM learned_patterns WHERE user_id = ?", (user_id,))
+        return cur.rowcount
 
 
 def create_baseline(

@@ -33,6 +33,7 @@ from db import (
     create_baseline,
     create_bill,
     create_rule,
+    delete_learned_patterns,
     delete_user_data,
     find_duplicate_bill,
     get_active_rules,
@@ -46,12 +47,17 @@ from db import (
     init_db,
     list_baselines,
     list_bills,
+    list_learned_patterns,
     list_named_bills,
+    merge_bills,
+    record_learned_pattern,
     replace_rule_checks_for_bill,
     save_bill_name,
     save_verdict,
+    unmerge_bill,
     update_bill_items_and_totals,
     update_item_review_status,
+    update_learned_pattern,
     upsert_user_preferences,
 )
 from fixtures.sample_bills import REPLAY_BILLS
@@ -156,6 +162,17 @@ class PreferencesRequest(BaseModel):
 class ReviewActionRequest(BaseModel):
     action: Literal["snooze", "skip"]
     snooze_hours: int = Field(default=24, ge=1, le=168)
+
+
+class MergeBillsRequest(BaseModel):
+    target_bill_id: int
+    child_bill_ids: list[int] = Field(min_length=1)
+
+
+class PatternPatchRequest(BaseModel):
+    category: str | None = None
+    bucket: Literal["Essential", "Luxury", "Impulsive"] | None = None
+    reason_tag: str | None = None
 
 
 class RuleCreateRequest(BaseModel):
@@ -332,6 +349,19 @@ async def _finalize_bill(
             bill["duplicate_of"] = duplicate_of
         bill["total_mismatch"] = abs(totals["difference"]) >= 0.01
         bill["low_confidence_items"] = [i["id"] for i in bill["items"] if i.get("low_confidence")]
+        patterns = {p["item_pattern"]: p for p in list_learned_patterns(user_id)}
+        bill["pattern_suggestions"] = [
+            {
+                "item_id": i["id"],
+                "item_name": i["name"],
+                "suggested_category": patterns[i["name"].strip().lower()]["category"],
+                "suggested_bucket": patterns[i["name"].strip().lower()]["bucket"],
+                "suggested_reason": patterns[i["name"].strip().lower()]["reason_tag"],
+                "hit_count": patterns[i["name"].strip().lower()]["hit_count"],
+            }
+            for i in bill["items"]
+            if i["name"].strip().lower() in patterns
+        ]
     if bill and compare_with_bill_id:
         ref = get_bill_with_details(compare_with_bill_id, user_id)
         if ref:
@@ -548,6 +578,13 @@ async def submit_answer(
         bucket=final_bucket,
         manual_bucket=bool(body.bucket_override),
     )
+    record_learned_pattern(
+        user_id=user_id,
+        item_name=item["name"],
+        category=item.get("category") or "other",
+        bucket=final_bucket,
+        reason_tag=chosen_tag or "Worth it",
+    )
 
     return {
         "verdict_id": saved["verdict_id"],
@@ -651,6 +688,60 @@ async def sarvam_transcribe(
         content_type=file.content_type or "audio/webm",
         language_code=language_code,
     )
+
+
+@app.post("/bills/merge")
+async def merge_user_bills(
+    body: MergeBillsRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    try:
+        return merge_bills(str(user["id"]), body.target_bill_id, body.child_bill_ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/bills/{bill_id}/unmerge")
+async def unmerge_user_bill(
+    bill_id: int,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    ok = unmerge_bill(str(user["id"]), bill_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Merged bill not found.")
+    return {"id": bill_id, "merged_into_bill_id": None}
+
+
+@app.get("/patterns")
+async def get_patterns(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return {"patterns": list_learned_patterns(str(user["id"]))}
+
+
+@app.patch("/patterns/{pattern_id}")
+async def patch_pattern(
+    pattern_id: int,
+    body: PatternPatchRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    ok = update_learned_pattern(
+        pattern_id=pattern_id,
+        user_id=str(user["id"]),
+        category=body.category,
+        bucket=body.bucket,
+        reason_tag=body.reason_tag,
+    )
+    if not ok:
+        raise HTTPException(status_code=404, detail="Pattern not found.")
+    return {"id": pattern_id, "updated": True}
+
+
+@app.delete("/patterns")
+async def reset_patterns(
+    pattern_id: int | None = None,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    deleted = delete_learned_patterns(str(user["id"]), pattern_id=pattern_id)
+    return {"deleted": deleted}
 
 
 @app.post("/rules")

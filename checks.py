@@ -538,48 +538,94 @@ def compare_month_with_baseline(
     baseline_total: float,
     current_items: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Compare current month's items against a saved monthly baseline and flag extra expenses."""
-    baseline_map: dict[str, float] = {}
+    """Compare items by total, category, item, quantity, and unit price, showing causes."""
+    base_by_item: dict[str, dict[str, float]] = {}
+    base_by_cat: dict[str, float] = {}
     for b in baseline_items:
         key = str(b.get("name", "")).strip().lower()
+        cat = str(b.get("category", "other")).lower()
+        qty = float(b.get("quantity", 1) or 1)
+        amt = float(b.get("amount", 0) or 0)
+        unit_p = float(b.get("unit_price") or (round(amt / qty, 2) if qty else amt))
+        base_by_cat[cat] = round(base_by_cat.get(cat, 0.0) + amt, 2)
         if key:
-            baseline_map[key] = baseline_map.get(key, 0.0) + float(b.get("amount", 0) or 0)
+            prev = base_by_item.get(key, {"amount": 0.0, "quantity": 0.0, "unit_price": unit_p})
+            base_by_item[key] = {
+                "amount": round(prev["amount"] + amt, 2),
+                "quantity": round(prev["quantity"] + qty, 2),
+                "unit_price": unit_p,
+            }
 
+    item_base_total = round(sum(float(b.get("amount", 0) or 0) for b in baseline_items), 2)
+    effective_base_total = item_base_total if baseline_items else round(float(baseline_total or 0), 2)
     current_total = round(sum(float(i.get("amount", 0) or 0) for i in current_items), 2)
-    extra_amount = round(max(0.0, current_total - float(baseline_total or 0)), 2)
+    extra_amount = round(max(0.0, current_total - effective_base_total), 2)
 
+    curr_by_cat: dict[str, float] = {}
     extra_items: list[dict[str, Any]] = []
-    seen_spent: dict[str, float] = {}
+    seen_items: dict[str, dict[str, float]] = {}
     for item in current_items:
         name = str(item.get("name", "Item"))
         key = name.strip().lower()
+        cat = str(item.get("category", "other")).lower()
+        qty = float(item.get("quantity", 1) or 1)
         amt = round(float(item.get("amount", 0) or 0), 2)
-        seen_spent[key] = seen_spent.get(key, 0.0) + amt
+        unit_p = float(item.get("unit_price") or (round(amt / qty, 2) if qty else amt))
+        curr_by_cat[cat] = round(curr_by_cat.get(cat, 0.0) + amt, 2)
 
-        if key not in baseline_map:
+        prev_seen = seen_items.get(key, {"amount": 0.0, "quantity": 0.0})
+        seen_items[key] = {"amount": round(prev_seen["amount"] + amt, 2), "quantity": round(prev_seen["quantity"] + qty, 2)}
+
+        if key not in base_by_item:
             extra_items.append(
                 {
                     **item,
                     "extra_reason_needed": True,
                     "diff_amount": amt,
+                    "quantity_diff": qty,
+                    "unit_price_diff": unit_p,
+                    "cause": "new_item",
                     "status": "new_expense",
                 }
             )
-        elif seen_spent[key] > baseline_map[key] + 1e-6:
-            over = round(seen_spent[key] - baseline_map[key], 2)
+        elif seen_items[key]["amount"] > base_by_item[key]["amount"] + 1e-6:
+            b_info = base_by_item[key]
+            over = round(seen_items[key]["amount"] - b_info["amount"], 2)
+            q_diff = round(seen_items[key]["quantity"] - b_info["quantity"], 2)
+            u_diff = round(unit_p - b_info["unit_price"], 2)
+            if u_diff > 0 and q_diff <= 0:
+                cause = "unit_price_increase"
+            elif q_diff > 0 and u_diff <= 0:
+                cause = "quantity_increase"
+            else:
+                cause = "quantity_and_price_increase"
             extra_items.append(
                 {
                     **item,
                     "extra_reason_needed": True,
                     "diff_amount": over,
+                    "quantity_diff": q_diff,
+                    "unit_price_diff": u_diff,
+                    "cause": cause,
                     "status": "over_baseline",
                 }
             )
 
+    all_cats = sorted(set(base_by_cat) | set(curr_by_cat))
+    by_category = {
+        c: {
+            "baseline": base_by_cat.get(c, 0.0),
+            "current": curr_by_cat.get(c, 0.0),
+            "diff": round(curr_by_cat.get(c, 0.0) - base_by_cat.get(c, 0.0), 2),
+        }
+        for c in all_cats
+    }
+
     return {
-        "baseline_total": round(float(baseline_total or 0), 2),
+        "baseline_total": effective_base_total,
         "current_total": current_total,
         "extra_amount": extra_amount,
         "needs_reason": len(extra_items) > 0 or extra_amount > 0,
+        "by_category": by_category,
         "extra_items": extra_items,
     }
