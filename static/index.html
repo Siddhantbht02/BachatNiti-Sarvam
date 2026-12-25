@@ -694,8 +694,19 @@
         </div>
         <div class="row" style="flex-shrink: 0;">
           <span id="auth-badge" class="badge">Not signed in</span>
-          <button id="reviews-nav-btn" class="secondary hidden" onclick="switchView('reviews')">Reviews</button>
-          <button id="account-btn" class="secondary hidden" onclick="switchView('account')">Account</button>
+          <button id="reviews-nav-btn" type="button" class="secondary hidden" aria-label="Pending reviews" title="Reviews" onclick="switchView('reviews')" style="padding: 8px 10px; min-height: 40px; display: inline-flex; align-items: center; gap: 6px;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+            </svg>
+            <span id="reviews-count" class="badge warn hidden" style="padding: 1px 6px; font-size: 0.7rem;">0</span>
+          </button>
+          <button id="account-btn" type="button" class="secondary hidden" aria-label="Account" title="Account" onclick="switchView('account')" style="padding: 8px 10px; min-height: 40px; display: inline-flex; align-items: center;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+              <circle cx="12" cy="7" r="4" />
+            </svg>
+          </button>
         </div>
       </div>
     </header>
@@ -1558,7 +1569,9 @@
       document.getElementById("pref-tz").value = data.preferences.timezone;
       document.getElementById("pref-time").value = data.preferences.review_time;
       document.getElementById("m-pending").textContent = data.pending_count;
-      document.getElementById("reviews-nav-btn").textContent = data.pending_count ? `Reviews (${data.pending_count})` : "Reviews";
+      const revCount = document.getElementById("reviews-count");
+      revCount.textContent = data.pending_count;
+      revCount.classList.toggle("hidden", !data.pending_count);
       const badge = document.getElementById("review-window-badge");
       badge.textContent = data.is_review_window
         ? `Review due (${data.pending_count})`
