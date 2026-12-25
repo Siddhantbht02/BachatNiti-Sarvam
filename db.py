@@ -912,6 +912,40 @@ def unmerge_bill(user_id: str, child_bill_id: int) -> bool:
         return cur.rowcount > 0
 
 
+def delete_bills(user_id: str, bill_ids: list[int]) -> int:
+    clean_ids = [int(bid) for bid in bill_ids]
+    if not clean_ids:
+        return 0
+    placeholders = ",".join("?" for _ in clean_ids)
+    with get_conn() as conn:
+        conn.execute(
+            f"UPDATE bills SET merged_into_bill_id = NULL WHERE user_id = ? AND merged_into_bill_id IN ({placeholders})",
+            (user_id, *clean_ids),
+        )
+        cur = conn.execute(
+            f"DELETE FROM bills WHERE user_id = ? AND id IN ({placeholders})",
+            (user_id, *clean_ids),
+        )
+        return int(cur.rowcount)
+
+
+def delete_bills(user_id: str, bill_ids: list[int]) -> int:
+    clean_ids = [int(bid) for bid in bill_ids]
+    if not clean_ids:
+        return 0
+    placeholders = ",".join("?" for _ in clean_ids)
+    with get_conn() as conn:
+        conn.execute(
+            f"UPDATE bills SET merged_into_bill_id = NULL WHERE user_id = ? AND merged_into_bill_id IN ({placeholders})",
+            (user_id, *clean_ids),
+        )
+        cur = conn.execute(
+            f"DELETE FROM bills WHERE user_id = ? AND id IN ({placeholders})",
+            (user_id, *clean_ids),
+        )
+        return int(cur.rowcount)
+
+
 def record_learned_pattern(
     user_id: str,
     item_name: str,

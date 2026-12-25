@@ -711,6 +711,13 @@
         </div>
         <div class="row" style="flex-shrink: 0;">
           <span id="auth-badge" class="badge">Not signed in</span>
+          <button id="bills-nav-btn" type="button" class="secondary hidden" aria-label="All Bills" title="Bills" onclick="switchView('bills')" style="padding: 8px 10px; min-height: 40px; display: inline-flex; align-items: center;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
+              <rect x="9" y="3" width="6" height="4" rx="1" />
+              <path d="M9 12h6M9 16h4" />
+            </svg>
+          </button>
           <button id="reviews-nav-btn" type="button" class="secondary hidden" aria-label="Pending reviews" title="Reviews" onclick="switchView('reviews')" style="padding: 8px 10px; min-height: 40px; display: inline-flex; align-items: center; gap: 6px;">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
               <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
@@ -921,6 +928,25 @@
             <span id="review-window-badge" class="badge">Daily review</span>
           </div>
           <div id="pending-reviews-list" class="muted">No items pending review.</div>
+        </section>
+      </div>
+
+      <!-- BILLS VIEW (All saved bills & expenses with select, merge, ungroup, delete) -->
+      <div id="bills-view" class="hidden" style="display: grid; gap: 16px;">
+        <section class="card">
+          <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
+            <h2 style="margin: 0;">All Saved Bills</h2>
+            <span id="bills-total-count" class="badge">0 bills</span>
+          </div>
+          <div class="row" style="justify-content: space-between; margin-bottom: 12px; gap: 8px;">
+            <button id="bills-select-all-btn" type="button" class="secondary" onclick="toggleSelectAllBills()">Select All</button>
+            <div class="row" style="gap: 8px;">
+              <button id="bills-merge-btn" type="button" class="secondary" onclick="mergeSelectedBills(this)" disabled>Merge Selected</button>
+              <button id="bills-delete-btn" type="button" class="danger" onclick="deleteSelectedBills(this)" disabled>Delete Selected</button>
+            </div>
+          </div>
+          <div id="bills-page-status" class="status-line" style="margin-bottom: 8px;"></div>
+          <div id="all-bills-list" class="muted">No bills saved yet.</div>
         </section>
       </div>
 
@@ -1158,10 +1184,15 @@
       closeAllSheets();
       currentView = view;
       document.getElementById("home-view").classList.toggle("hidden", view !== "home");
+      document.getElementById("bills-view").classList.toggle("hidden", view !== "bills");
       document.getElementById("reviews-view").classList.toggle("hidden", view !== "reviews");
       document.getElementById("account-view").classList.toggle("hidden", view !== "account");
+      document.getElementById("bills-nav-btn").style.borderColor = view === "bills" ? "var(--text)" : "";
       document.getElementById("reviews-nav-btn").style.borderColor = view === "reviews" ? "var(--text)" : "";
       document.getElementById("account-btn").style.borderColor = view === "account" ? "var(--text)" : "";
+      if (view === "bills") {
+        loadAllBillsPage();
+      }
     }
 
     const goHome = () => switchView("home");
@@ -1213,6 +1244,7 @@
       document.getElementById("auth-card").classList.toggle("hidden", signedIn);
       document.getElementById("app-shell").classList.toggle("hidden", !signedIn);
       document.getElementById("home-nav-btn").classList.toggle("hidden", !signedIn);
+      document.getElementById("bills-nav-btn").classList.toggle("hidden", !signedIn);
       document.getElementById("reviews-nav-btn").classList.toggle("hidden", !signedIn);
       document.getElementById("account-btn").classList.toggle("hidden", !signedIn);
       document.getElementById("bottom-bar").classList.toggle("hidden", !signedIn);
@@ -1228,6 +1260,7 @@
         await loadMonthlyStats();
         await loadNamedBills();
         await loadRecentBills();
+        await loadAllBillsPage();
         await loadPendingReviews();
         await loadPatterns();
       } else {
@@ -2199,6 +2232,184 @@
           </button>`;
         }).join("") +
         `</div>`;
+    }
+
+    let cachedAllBills = [];
+    const selectedBillIds = new Set();
+
+    function updateBillsSelectionUI() {
+      const count = selectedBillIds.size;
+      const mergeBtn = document.getElementById("bills-merge-btn");
+      const delBtn = document.getElementById("bills-delete-btn");
+      const selAllBtn = document.getElementById("bills-select-all-btn");
+      mergeBtn.disabled = count < 2;
+      delBtn.disabled = count < 1;
+      mergeBtn.textContent = count >= 2 ? `Merge Selected (${count})` : "Merge Selected";
+      delBtn.textContent = count >= 1 ? `Delete Selected (${count})` : "Delete Selected";
+      const allSelected = cachedAllBills.length > 0 && count === cachedAllBills.length;
+      selAllBtn.textContent = allSelected ? "Clear Selection" : "Select All";
+    }
+
+    function toggleBillSelection(billId, checked) {
+      if (checked) selectedBillIds.add(billId);
+      else selectedBillIds.delete(billId);
+      updateBillsSelectionUI();
+    }
+
+    function toggleSelectAllBills() {
+      if (selectedBillIds.size === cachedAllBills.length) {
+        selectedBillIds.clear();
+      } else {
+        cachedAllBills.forEach(b => selectedBillIds.add(b.id));
+      }
+      document.querySelectorAll(".bill-select-cb").forEach(cb => {
+        cb.checked = selectedBillIds.has(Number(cb.value));
+      });
+      updateBillsSelectionUI();
+    }
+
+    async function loadAllBillsPage() {
+      const listEl = document.getElementById("all-bills-list");
+      const countBadge = document.getElementById("bills-total-count");
+      if (!listEl) return;
+      const res = await fetch("/bills", { headers: authHeaders(false) });
+      if (!res.ok) return;
+      const data = await res.json();
+      const bills = data.bills || [];
+      cachedAllBills = bills;
+      // Prune stale selections
+      const validSet = new Set(bills.map(b => b.id));
+      [...selectedBillIds].forEach(id => { if (!validSet.has(id)) selectedBillIds.delete(id); });
+      countBadge.textContent = `${bills.length} ${bills.length === 1 ? "entry" : "entries"}`;
+
+      if (!bills.length) {
+        listEl.innerHTML = `<div class="muted">No bills or expenses saved yet.</div>`;
+        updateBillsSelectionUI();
+        return;
+      }
+
+      const childrenByParent = {};
+      bills.forEach(b => {
+        if (b.merged_into_bill_id) {
+          (childrenByParent[b.merged_into_bill_id] ||= []).push(b);
+        }
+      });
+
+      const renderRow = (b, isChild = false) => {
+        const isInc = b.entry_type === "income";
+        const children = isChild ? [] : (childrenByParent[b.id] || []);
+        const combinedTotal = Math.round(
+          (Number(b.computed_total || 0) + children.reduce((s, c) => s + Number(c.computed_total || 0), 0)) * 100
+        ) / 100;
+        const checked = selectedBillIds.has(b.id) ? "checked" : "";
+        return `
+          <div class="audit-item" style="${isChild ? "margin-left: 24px; border-left: 2px solid var(--border); padding-left: 12px;" : ""}">
+            <div class="row" style="justify-content: space-between; align-items: center; gap: 10px; flex-wrap: nowrap;">
+              <div class="row" style="gap: 10px; align-items: center; min-width: 0; flex: 1;">
+                <input type="checkbox" class="bill-select-cb" value="${b.id}" ${checked}
+                  aria-label="Select ${escHtml(b.merchant)}"
+                  style="width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--accent);"
+                  onchange="toggleBillSelection(${b.id}, this.checked)" />
+                <button type="button" class="secondary" style="flex: 1; text-align: left; border: none; padding: 4px 6px; background: transparent;"
+                  onclick="openBill(${b.id}); switchView('home');">
+                  <div style="font-weight: 600; color: var(--text);">${escHtml(b.merchant)}</div>
+                  <div class="muted" style="font-size: 0.78rem;">
+                    ${escHtml(b.date || b.month || "")}${b.time ? " · " + escHtml(b.time) : ""}
+                    ${isInc ? ` · <span style="color:var(--ok);">Income</span>` : ""}
+                    ${b.saved_name ? ` · ${escHtml(b.saved_name)}` : ""}
+                    ${children.length ? ` · <span style="color:var(--warn);">Merged (${children.length + 1} bills · ₹${combinedTotal})</span>` : ""}
+                  </div>
+                </button>
+              </div>
+              <div class="row" style="gap: 8px; align-items: center; flex-shrink: 0;">
+                <span style="font-variant-numeric: tabular-nums; font-weight: 700; ${isInc ? "color: var(--ok);" : ""}">${isInc ? "+" : ""}₹${b.computed_total}</span>
+                ${isChild ? `<button type="button" class="secondary" style="padding: 4px 10px; min-height: 30px; font-size: 0.78rem;" onclick="unmergeSingleBill(${b.id}, this)">Ungroup</button>` : ""}
+                ${!isChild && children.length ? `<button type="button" class="secondary" style="padding: 4px 10px; min-height: 30px; font-size: 0.78rem;" onclick="ungroupAllChildren([${children.map(c => c.id).join(",")}], this)">Ungroup</button>` : ""}
+              </div>
+            </div>
+          </div>
+          ${children.map(c => renderRow(c, true)).join("")}
+        `;
+      };
+
+      const topLevel = bills.filter(b => !b.merged_into_bill_id || !validSet.has(b.merged_into_bill_id));
+      listEl.innerHTML = topLevel.map(b => renderRow(b, false)).join("");
+      updateBillsSelectionUI();
+    }
+
+    async function refreshAfterBillMutation() {
+      await loadSummary();
+      await loadRecentBills();
+      await loadAllBillsPage();
+      await loadNamedBills();
+    }
+
+    async function mergeSelectedBills(btn) {
+      const ids = [...selectedBillIds];
+      if (ids.length < 2) return;
+      const st = document.getElementById("bills-page-status");
+      await withBusy(btn, async () => {
+        const targetId = ids[0];
+        const childIds = ids.slice(1);
+        const res = await fetch("/bills/merge", {
+          method: "POST",
+          headers: authHeaders(true),
+          body: JSON.stringify({ target_bill_id: targetId, child_bill_ids: childIds }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          st.textContent = `Merged ${ids.length} bills (combined total ₹${data.combined_total}).`;
+          selectedBillIds.clear();
+          await refreshAfterBillMutation();
+        } else {
+          st.textContent = data.detail || "Could not merge selected bills.";
+        }
+      });
+    }
+
+    async function deleteSelectedBills(btn) {
+      const ids = [...selectedBillIds];
+      if (!ids.length) return;
+      if (!confirm(`Delete ${ids.length} selected ${ids.length === 1 ? "entry" : "entries"}?`)) return;
+      const st = document.getElementById("bills-page-status");
+      await withBusy(btn, async () => {
+        const res = await fetch("/bills/delete", {
+          method: "POST",
+          headers: authHeaders(true),
+          body: JSON.stringify({ bill_ids: ids }),
+        });
+        const data = await res.json();
+        if (res.ok) {
+          st.textContent = `Deleted ${data.deleted} ${data.deleted === 1 ? "entry" : "entries"}.`;
+          selectedBillIds.clear();
+          if (currentBill && ids.includes(currentBill.id)) currentBill = null;
+          await refreshAfterBillMutation();
+        } else {
+          st.textContent = data.detail || "Delete failed.";
+        }
+      });
+    }
+
+    async function unmergeSingleBill(childId, btn) {
+      const st = document.getElementById("bills-page-status");
+      await withBusy(btn, async () => {
+        const res = await fetch(`/bills/${childId}/unmerge`, { method: "POST", headers: authHeaders(false) });
+        if (res.ok) {
+          st.textContent = "Bill ungrouped.";
+          await refreshAfterBillMutation();
+        }
+      });
+    }
+
+    async function ungroupAllChildren(childIds, btn) {
+      const st = document.getElementById("bills-page-status");
+      await withBusy(btn, async () => {
+        for (const cid of childIds) {
+          await fetch(`/bills/${cid}/unmerge`, { method: "POST", headers: authHeaders(false) });
+        }
+        st.textContent = "Merged group ungrouped.";
+        await refreshAfterBillMutation();
+      });
     }
 
     async function openBill(billId) {

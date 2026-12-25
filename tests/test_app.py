@@ -669,6 +669,37 @@ def test_account_profile_name_age_and_spending_nickname(tmp_path, monkeypatch) -
         app.dependency_overrides.clear()
 
 
+def test_bulk_delete_and_unmerge_bills(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "bulkdel.db"))
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+    try:
+        b1 = client.post("/expenses", json={"merchant": "Store A", "items": [{"name": "Milk", "amount": 100}]}).json()
+        b2 = client.post("/expenses", json={"merchant": "Store B", "items": [{"name": "Bread", "amount": 50}]}).json()
+        b3 = client.post("/expenses", json={"merchant": "Store C", "items": [{"name": "Eggs", "amount": 80}]}).json()
+
+        # Merge b2 and b3 into b1, then delete b1 -> b2 and b3 should be unmerged cleanly, not orphaned
+        m = client.post("/bills/merge", json={"target_bill_id": b1["id"], "child_bill_ids": [b2["id"], b3["id"]]})
+        assert m.status_code == 200
+
+        del_resp = client.post("/bills/delete", json={"bill_ids": [b1["id"]]})
+        assert del_resp.status_code == 200
+        assert del_resp.json()["deleted"] == 1
+
+        remaining = client.get("/bills").json()["bills"]
+        assert len(remaining) == 2
+        assert all(r["merged_into_bill_id"] is None for r in remaining)
+
+        # Bulk delete remaining
+        del_all = client.post("/bills/delete", json={"bill_ids": [b2["id"], b3["id"]]})
+        assert del_all.status_code == 200
+        assert del_all.json()["deleted"] == 2
+        assert client.get("/bills").json()["bills"] == []
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_bill_list_get_and_patch_items(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "patch.db"))
     monkeypatch.delenv("SARVAM_API_KEY", raising=False)
@@ -1031,5 +1062,36 @@ def test_account_profile_name_age_and_spending_nickname(tmp_path, monkeypatch) -
         assert body["display_name"] == "Siddhant"
         assert body["age"] == 24
         assert body["spending_nickname"] == "Late Night Foodie"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_bulk_delete_and_unmerge_bills(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "bulkdel.db"))
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+    try:
+        b1 = client.post("/expenses", json={"merchant": "Store A", "items": [{"name": "Milk", "amount": 100}]}).json()
+        b2 = client.post("/expenses", json={"merchant": "Store B", "items": [{"name": "Bread", "amount": 50}]}).json()
+        b3 = client.post("/expenses", json={"merchant": "Store C", "items": [{"name": "Eggs", "amount": 80}]}).json()
+
+        # Merge b2 and b3 into b1, then delete b1 -> b2 and b3 should be unmerged cleanly, not orphaned
+        m = client.post("/bills/merge", json={"target_bill_id": b1["id"], "child_bill_ids": [b2["id"], b3["id"]]})
+        assert m.status_code == 200
+
+        del_resp = client.post("/bills/delete", json={"bill_ids": [b1["id"]]})
+        assert del_resp.status_code == 200
+        assert del_resp.json()["deleted"] == 1
+
+        remaining = client.get("/bills").json()["bills"]
+        assert len(remaining) == 2
+        assert all(r["merged_into_bill_id"] is None for r in remaining)
+
+        # Bulk delete remaining
+        del_all = client.post("/bills/delete", json={"bill_ids": [b2["id"], b3["id"]]})
+        assert del_all.status_code == 200
+        assert del_all.json()["deleted"] == 2
+        assert client.get("/bills").json()["bills"] == []
     finally:
         app.dependency_overrides.clear()

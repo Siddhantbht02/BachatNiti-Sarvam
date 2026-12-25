@@ -33,6 +33,7 @@ from db import (
     create_baseline,
     create_bill,
     create_rule,
+    delete_bills,
     delete_learned_patterns,
     delete_user_data,
     find_duplicate_bill,
@@ -180,6 +181,10 @@ class ReviewActionRequest(BaseModel):
 class MergeBillsRequest(BaseModel):
     target_bill_id: int
     child_bill_ids: list[int] = Field(min_length=1)
+
+
+class DeleteBillsRequest(BaseModel):
+    bill_ids: list[int] = Field(min_length=1)
 
 
 class PatternPatchRequest(BaseModel):
@@ -760,6 +765,15 @@ async def unmerge_user_bill(
     if not ok:
         raise HTTPException(status_code=404, detail="Merged bill not found.")
     return {"id": bill_id, "merged_into_bill_id": None}
+
+
+@app.post("/bills/delete")
+async def delete_user_bills(
+    body: DeleteBillsRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, int]:
+    deleted = delete_bills(str(user["id"]), body.bill_ids)
+    return {"deleted": deleted}
 
 
 @app.get("/patterns")
