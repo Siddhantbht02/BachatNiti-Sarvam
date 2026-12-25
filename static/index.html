@@ -743,16 +743,14 @@
     <main id="app-shell" class="hidden">
       <!-- HOME VIEW (Monthly Income vs Expense + Monthly Stats + Bill Audit) -->
       <div id="home-view" style="display: grid; gap: 16px;">
-        <!-- Monthly Income (Left) & Expense (Right) -->
+        <!-- Monthly +Income (Left) & -Expense (Right) -->
         <section id="monthly-overview-card" class="card" style="padding: 14px 18px;">
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; text-align: center;">
-            <div style="padding: 8px; border-right: 1px solid var(--border);">
-              <div style="font-size: 0.75rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px;">Monthly Income</div>
-              <div id="top-month-income" style="font-size: 1.35rem; font-weight: 700; color: var(--ok); font-variant-numeric: tabular-nums;">+₹0</div>
+            <div style="padding: 6px; border-right: 1px solid var(--border);">
+              <div id="top-month-income" style="font-size: 1.4rem; font-weight: 700; color: var(--ok); font-variant-numeric: tabular-nums;">+₹0</div>
             </div>
-            <div style="padding: 8px;">
-              <div style="font-size: 0.75rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px;">Monthly Expense</div>
-              <div id="top-month-expense" style="font-size: 1.35rem; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums;">₹0</div>
+            <div style="padding: 6px;">
+              <div id="top-month-expense" style="font-size: 1.4rem; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums;">-₹0</div>
             </div>
           </div>
         </section>
@@ -2008,7 +2006,7 @@
       const st = await res.json();
       cachedMonthlyStats = st;
       document.getElementById("top-month-income").textContent = `+₹${st.total_income || 0}`;
-      document.getElementById("top-month-expense").textContent = `₹${st.total_spend || 0}`;
+      document.getElementById("top-month-expense").textContent = `-₹${st.total_spend || 0}`;
 
       // 1. Daily Spend Calendar Heatmap (Low = Blue, High = Red)
       const barBox = document.getElementById("daily-bar-chart");
@@ -2099,7 +2097,7 @@
       const monthBills = allBills.filter(b => (b.month || (b.date || "").slice(0, 7)) === currentMonth && b.entry_type !== "income");
       const monthSpend = monthBills.reduce((acc, b) => acc + Number(b.computed_total || 0), 0);
       document.getElementById("monthly-stats-month").textContent = currentMonth;
-      document.getElementById("top-month-expense").textContent = `₹${Math.round(monthSpend * 100) / 100}`;
+      document.getElementById("top-month-expense").textContent = `-₹${Math.round(monthSpend * 100) / 100}`;
       document.getElementById("m-bills").textContent = monthBills.length;
       await loadMonthlyStats();
 
