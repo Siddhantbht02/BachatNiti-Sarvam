@@ -111,6 +111,13 @@ class AuthCredentials(BaseModel):
     password: str = Field(min_length=6)
 
 
+class AuthSignupRequest(BaseModel):
+    email: str
+    password: str = Field(min_length=6)
+    display_name: str = Field(min_length=1, max_length=100)
+    age: int = Field(ge=1, le=120)
+
+
 class PrismRequest(BaseModel):
     state: Any
     questions: dict[str, dict[str, Any]]
@@ -258,8 +265,19 @@ async def public_config() -> dict[str, Any]:
 
 
 @app.post("/api/auth/signup")
-async def auth_signup(body: AuthCredentials) -> dict[str, Any]:
-    return await supabase_signup(body.email, body.password)
+async def auth_signup(body: AuthSignupRequest) -> dict[str, Any]:
+    res = await supabase_signup(body.email, body.password)
+    uid = (res.get("user") or {}).get("id")
+    if uid:
+        upsert_user_preferences(
+            str(uid),
+            "Asia/Kolkata",
+            "21:00",
+            "daily",
+            display_name=body.display_name,
+            age=body.age,
+        )
+    return res
 
 
 @app.post("/api/auth/login")

@@ -730,11 +730,27 @@
 
     <!-- Auth Card -->
     <section id="auth-card" class="card">
-      <h2>Sign In to Start Auditing</h2>
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+        <h2 style="margin: 0;" id="auth-heading">Sign In to Start Auditing</h2>
+        <div class="row">
+          <button type="button" id="mode-signin-btn" onclick="setAuthMode('signin')">Sign In</button>
+          <button type="button" id="mode-signup-btn" class="secondary" onclick="setAuthMode('signup')">Create Account</button>
+        </div>
+      </div>
       <p class="muted" style="margin: 0 0 14px;">
         Upload a bill or log an expense in seconds — BachatNiti auto-categorises items, flags impulse buys, and tracks whether your spending rules hold on the next bill.
       </p>
-      <form onsubmit="event.preventDefault(); signIn(document.getElementById('signin-btn'));">
+      <form onsubmit="event.preventDefault(); handleAuthSubmit();">
+        <div id="signup-extra-fields" class="grid-form hidden" style="margin-bottom: 12px;">
+          <div>
+            <label for="auth-name">Name</label>
+            <input id="auth-name" autocomplete="name" placeholder="e.g. Siddhant" />
+          </div>
+          <div>
+            <label for="auth-age">Age</label>
+            <input id="auth-age" type="number" min="1" max="120" placeholder="e.g. 24" />
+          </div>
+        </div>
         <div class="grid-form" style="margin-bottom: 12px;">
           <div>
             <label for="email">Email</label>
@@ -747,7 +763,6 @@
         </div>
         <div class="row">
           <button id="signin-btn" type="submit">Sign In</button>
-          <button type="button" class="secondary" onclick="signUp(this)">Create Account</button>
         </div>
       </form>
       <div id="auth-msg" class="status-line" role="status" aria-live="polite"></div>
@@ -1263,7 +1278,31 @@
       }
     }
 
-    async function submitAuth(endpoint, statusText, btn) {
+    let authMode = "signin";
+
+    function setAuthMode(mode) {
+      authMode = mode;
+      const isSignup = mode === "signup";
+      document.getElementById("signup-extra-fields").classList.toggle("hidden", !isSignup);
+      document.getElementById("auth-name").required = isSignup;
+      document.getElementById("auth-age").required = isSignup;
+      document.getElementById("auth-heading").textContent = isSignup ? "Create Your Account" : "Sign In to Start Auditing";
+      document.getElementById("signin-btn").textContent = isSignup ? "Create Account" : "Sign In";
+      document.getElementById("mode-signin-btn").className = isSignup ? "secondary" : "";
+      document.getElementById("mode-signup-btn").className = isSignup ? "" : "secondary";
+      document.getElementById("auth-msg").textContent = "";
+    }
+
+    async function handleAuthSubmit() {
+      const btn = document.getElementById("signin-btn");
+      if (authMode === "signup") {
+        await signUp(btn);
+      } else {
+        await signIn(btn);
+      }
+    }
+
+    async function submitAuth(endpoint, statusText, btn, extraPayload = {}) {
       await withBusy(btn, async () => {
         const msg = document.getElementById("auth-msg");
         msg.textContent = statusText;
@@ -1273,6 +1312,7 @@
           body: JSON.stringify({
             email: document.getElementById("email").value,
             password: document.getElementById("password").value,
+            ...extraPayload,
           }),
         });
         const data = await res.json();
@@ -1286,7 +1326,23 @@
     }
 
     const signIn = (btn) => submitAuth("/api/auth/login", "Signing in...", btn);
-    const signUp = (btn) => submitAuth("/api/auth/signup", "Creating account...", btn);
+    const signUp = async (btn) => {
+      const msg = document.getElementById("auth-msg");
+      const displayName = document.getElementById("auth-name").value.trim();
+      const ageVal = Number(document.getElementById("auth-age").value || 0);
+      if (!displayName) {
+        msg.textContent = "Please enter your name to create an account.";
+        return;
+      }
+      if (!Number.isInteger(ageVal) || ageVal < 1 || ageVal > 120) {
+        msg.textContent = "Please enter a valid age (1–120) to create an account.";
+        return;
+      }
+      await submitAuth("/api/auth/signup", "Creating account...", btn, {
+        display_name: displayName,
+        age: ageVal,
+      });
+    };
 
     function signOut() {
       setToken("");
