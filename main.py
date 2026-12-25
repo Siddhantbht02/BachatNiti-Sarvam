@@ -6,8 +6,10 @@ import hashlib
 import json
 import os
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
@@ -18,6 +20,7 @@ from pydantic import BaseModel, Field
 from auth import get_current_user, get_supabase_config, supabase_login, supabase_signup
 from checks import (
     BUCKET_RULES,
+    SUPPORTED_LANGUAGE_LIMITS,
     build_searchable_name,
     classify_reason_and_propose_rule,
     compare_month_with_baseline,
@@ -37,7 +40,9 @@ from db import (
     get_bill_with_details,
     get_items_for_month,
     get_past_verdicts_summary,
+    get_pending_reviews,
     get_summary,
+    get_user_preferences,
     init_db,
     list_baselines,
     list_bills,
@@ -46,6 +51,8 @@ from db import (
     save_bill_name,
     save_verdict,
     update_bill_items_and_totals,
+    update_item_review_status,
+    upsert_user_preferences,
 )
 from fixtures.sample_bills import REPLAY_BILLS
 from sarvam import (
@@ -55,6 +62,7 @@ from sarvam import (
     get_extract_results,
     get_extract_status,
     submit_extract_job,
+    transcribe_audio,
     translate_text,
 )
 
@@ -136,6 +144,18 @@ class AnswerRequest(BaseModel):
     worth_it: Literal["Yes", "Partly", "No"]
     text: str = ""
     reason_tag: str = ""
+    bucket_override: Literal["Essential", "Luxury", "Impulsive"] | None = None
+
+
+class PreferencesRequest(BaseModel):
+    timezone: str = "Asia/Kolkata"
+    review_time: str = "21:00"
+    review_frequency: Literal["daily", "weekly"] = "daily"
+
+
+class ReviewActionRequest(BaseModel):
+    action: Literal["snooze", "skip"]
+    snooze_hours: int = Field(default=24, ge=1, le=168)
 
 
 class RuleCreateRequest(BaseModel):
@@ -208,6 +228,7 @@ async def public_config() -> dict[str, Any]:
         "supabase_configured": bool(supa["supabase_url"] and supa["supabase_anon_key"]),
         "sarvam_configured": bool(os.getenv("SARVAM_API_KEY", "").strip()),
         "bucket_rules": BUCKET_RULES,
+        "language_limits": SUPPORTED_LANGUAGE_LIMITS,
     }
 
 
@@ -507,6 +528,12 @@ async def submit_answer(
     if analysis["proposed_rule"] and body.reason_tag.strip():
         analysis["proposed_rule"]["reason"] = chosen_tag
 
+    final_bucket = body.bucket_override or analysis["bucket"]
+    explanation = (
+        f"Manually classified as {final_bucket} ({chosen_tag}): {analysis['english_text'] or 'user override.'}"
+        if body.bucket_override
+        else analysis["explanation"]
+    )
     saved = save_verdict(
         user_id=user_id,
         bill_id=body.bill_id,
@@ -515,18 +542,115 @@ async def submit_answer(
         reason_tag=chosen_tag,
         transcript=analysis["transcript"],
         english_text=analysis["english_text"],
+        explanation=explanation,
+        needs_followup=analysis["needs_followup"] and not body.reason_tag.strip(),
+        followup_question=analysis["followup_question"],
+        bucket=final_bucket,
+        manual_bucket=bool(body.bucket_override),
     )
 
     return {
         "verdict_id": saved["verdict_id"],
         "worth_it": body.worth_it,
         "reason_tag": chosen_tag,
+        "bucket": final_bucket,
+        "explanation": explanation,
+        "needs_followup": analysis["needs_followup"] and not body.reason_tag.strip(),
+        "followup_question": analysis["followup_question"],
         "transcript": analysis["transcript"],
         "english_text": analysis["english_text"],
         "translate_source": analysis["translate_source"],
         "tag_source": analysis["tag_source"],
         "proposed_rule": analysis["proposed_rule"],
     }
+
+
+_FALLBACK_TZ_OFFSETS = {
+    "UTC": timezone.utc,
+    "Asia/Kolkata": timezone(timedelta(hours=5, minutes=30)),
+    "Asia/Calcutta": timezone(timedelta(hours=5, minutes=30)),
+    "America/New_York": timezone(timedelta(hours=-5)),
+    "Europe/London": timezone.utc,
+}
+
+
+def _resolve_tz(tz_name: str) -> Any:
+    try:
+        return ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError as exc:
+        if tz_name in _FALLBACK_TZ_OFFSETS:
+            return _FALLBACK_TZ_OFFSETS[tz_name]
+        raise HTTPException(status_code=400, detail=f"Invalid timezone '{tz_name}'") from exc
+
+
+@app.get("/preferences")
+async def get_preferences(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return get_user_preferences(str(user["id"]))
+
+
+@app.put("/preferences")
+async def update_preferences(
+    body: PreferencesRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    _resolve_tz(body.timezone)
+    return upsert_user_preferences(str(user["id"]), body.timezone, body.review_time, body.review_frequency)
+
+
+@app.get("/reviews/pending")
+async def list_pending_reviews(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    user_id = str(user["id"])
+    prefs = get_user_preferences(user_id)
+    try:
+        tz = _resolve_tz(prefs["timezone"])
+    except HTTPException:
+        tz = _FALLBACK_TZ_OFFSETS["Asia/Kolkata"]
+    local_now = datetime.now(tz)
+    is_due = local_now.strftime("%H:%M") >= prefs["review_time"]
+    items = get_pending_reviews(user_id)
+    return {
+        "preferences": prefs,
+        "local_time": local_now.strftime("%Y-%m-%d %H:%M"),
+        "is_review_window": is_due,
+        "pending_count": len(items),
+        "items": items,
+    }
+
+
+@app.post("/reviews/{item_id}/action")
+async def review_item_action(
+    item_id: int,
+    body: ReviewActionRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    user_id = str(user["id"])
+    if body.action == "snooze":
+        until = (datetime.now(timezone.utc) + timedelta(hours=body.snooze_hours)).isoformat()
+        ok = update_item_review_status(item_id, user_id, "snoozed", snooze_until=until)
+        next_status = "snoozed"
+    else:
+        ok = update_item_review_status(item_id, user_id, "pending_review", snooze_until="")
+        next_status = "pending_review"
+    if not ok:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    return {"item_id": item_id, "review_status": next_status}
+
+
+@app.post("/api/sarvam/transcribe")
+async def sarvam_transcribe(
+    file: UploadFile = File(...),
+    language_code: str = Form("unknown"),
+    _user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    audio_bytes = await file.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded audio is empty.")
+    return await transcribe_audio(
+        audio_bytes=audio_bytes,
+        filename=file.filename or "voice.webm",
+        content_type=file.content_type or "audio/webm",
+        language_code=language_code,
+    )
 
 
 @app.post("/rules")

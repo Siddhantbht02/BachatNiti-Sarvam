@@ -28,6 +28,19 @@ BUCKET_RULES: dict[str, str] = {
     "Impulsive": "Unplanned add-ons, desserts, snacks, or late-night (10 pm–5 am) treats.",
 }
 
+SUPPORTED_LANGUAGE_LIMITS: dict[str, Any] = {
+    "well_supported": [
+        "English (en-IN)",
+        "Hindi & Hinglish / Romanized code-mixed (hi-IN, mayura:v1)",
+        "Major Indian languages: Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, Telugu (10 core for Prism/Mayura; 22 scheduled languages for sarvam-translate:v1)",
+    ],
+    "limitations": [
+        "mayura:v1 caps single translation requests at 1,000 characters; sarvam-translate:v1 caps at 2,000 characters.",
+        "Non-scheduled regional dialects, heavy slang outside Hindi/English code-mixing, and noisy voice clips may degrade STT/translation accuracy.",
+        "For languages outside Prism's 10 core Indian languages, replies are translated to English first before classification.",
+    ],
+}
+
 REASON_TAGS = ["Craving", "Convenience", "Peer pressure", "Sale bait", "Fatigue", "Other"]
 
 REASON_RULE_TEMPLATES: dict[str, dict[str, str]] = {
@@ -336,11 +349,16 @@ async def classify_reason_and_propose_rule(
             "english_text": english_text,
             "translate_source": translate_source,
             "reason_tag": "",
+            "bucket": "Essential",
+            "explanation": f"Marked Essential: you confirmed '{item.get('name')}' was worth it.",
+            "needs_followup": False,
+            "followup_question": "",
             "tag_source": "none",
             "proposed_rule": None,
         }
 
     reason_tag = _keyword_reason_fallback(english_text)
+    bucket = str(item.get("bucket") or guess_bucket(str(item.get("category") or "other"), float(item.get("amount") or 0), bill_time))
     tag_source = "fallback"
 
     if english_text:
@@ -356,15 +374,32 @@ async def classify_reason_and_propose_rule(
                         "type": "choice",
                         "instructions": "Which spending reason best fits the user's answer?",
                         "options": REASON_TAGS,
-                    }
+                    },
+                    "bucket": {
+                        "type": "choice",
+                        "instructions": "Based on the user's reason, is this Essential, Luxury, or Impulsive?",
+                        "options": ITEM_BUCKETS,
+                    },
                 },
             )
-            picked = _pick_top_choice(resp.get("answers", {}).get("reason", {}))
+            answers = resp.get("answers", {})
+            picked = _pick_top_choice(answers.get("reason", {}))
             if picked in REASON_TAGS:
                 reason_tag = picked
                 tag_source = "prism"
+            picked_bucket = _pick_top_choice(answers.get("bucket", {}))
+            if picked_bucket in ITEM_BUCKETS:
+                bucket = picked_bucket
         except (SarvamAPIError, Exception):
             pass
+
+    needs_followup = (not english_text or len(english_text) < 4) or (reason_tag == "Other" and len(english_text) < 15)
+    followup_question = (
+        f"Could you share a bit more about why you bought '{item.get('name')}' so we can classify it accurately?"
+        if needs_followup
+        else ""
+    )
+    explanation = f"Classified as {bucket} ({reason_tag}): {english_text or 'based on item category and timing.'}"
 
     template = REASON_RULE_TEMPLATES.get(reason_tag, REASON_RULE_TEMPLATES["Other"])
     return {
@@ -372,6 +407,10 @@ async def classify_reason_and_propose_rule(
         "english_text": english_text,
         "translate_source": translate_source,
         "reason_tag": reason_tag,
+        "bucket": bucket,
+        "explanation": explanation,
+        "needs_followup": needs_followup,
+        "followup_question": followup_question,
         "tag_source": tag_source,
         "proposed_rule": {
             "bill_type": bill_type or "food_delivery",

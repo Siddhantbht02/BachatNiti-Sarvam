@@ -101,7 +101,18 @@ def init_db() -> None:
                 reason_tag TEXT DEFAULT '',
                 transcript TEXT DEFAULT '',
                 english_text TEXT DEFAULT '',
+                explanation TEXT DEFAULT '',
+                needs_followup INTEGER NOT NULL DEFAULT 0,
+                followup_question TEXT DEFAULT '',
                 created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS user_preferences (
+                user_id TEXT PRIMARY KEY,
+                timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
+                review_time TEXT NOT NULL DEFAULT '21:00',
+                review_frequency TEXT NOT NULL DEFAULT 'daily',
+                updated_at TEXT NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS rules (
@@ -152,6 +163,15 @@ def init_db() -> None:
         ):
             if col_def[0] not in item_cols:
                 conn.execute(f"ALTER TABLE bill_items ADD COLUMN {col_def[0]} {col_def[1]}")
+
+        verdict_cols = {row["name"] for row in conn.execute("PRAGMA table_info(verdicts)").fetchall()}
+        for col_def in (
+            ("explanation", "TEXT DEFAULT ''"),
+            ("needs_followup", "INTEGER NOT NULL DEFAULT 0"),
+            ("followup_question", "TEXT DEFAULT ''"),
+        ):
+            if col_def[0] not in verdict_cols:
+                conn.execute(f"ALTER TABLE verdicts ADD COLUMN {col_def[0]} {col_def[1]}")
 
 
 def _now_iso() -> str:
@@ -400,6 +420,11 @@ def save_verdict(
     reason_tag: str,
     transcript: str,
     english_text: str,
+    explanation: str = "",
+    needs_followup: bool = False,
+    followup_question: str = "",
+    bucket: str | None = None,
+    manual_bucket: bool = False,
 ) -> dict[str, Any]:
     with get_conn() as conn:
         item = conn.execute(
@@ -417,16 +442,110 @@ def save_verdict(
         cur = conn.execute(
             """
             INSERT INTO verdicts (
-                user_id, item_id, bill_id, worth_it, reason_tag, transcript, english_text, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                user_id, item_id, bill_id, worth_it, reason_tag, transcript, english_text,
+                explanation, needs_followup, followup_question, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (user_id, item_id, bill_id, worth_it, reason_tag, transcript, english_text, _now_iso()),
+            (
+                user_id,
+                item_id,
+                bill_id,
+                worth_it,
+                reason_tag,
+                transcript,
+                english_text,
+                explanation,
+                1 if needs_followup else 0,
+                followup_question,
+                _now_iso(),
+            ),
         )
         verdict_id = int(cur.lastrowid)
+        next_status = "pending_review" if needs_followup else "reviewed"
+        if bucket and (manual_bucket or not item["manual_override"]):
+            conn.execute(
+                "UPDATE bill_items SET review_status = ?, bucket = ?, manual_override = CASE WHEN ? THEN 1 ELSE manual_override END WHERE id = ?",
+                (next_status, bucket, 1 if manual_bucket else 0, item_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE bill_items SET review_status = ? WHERE id = ?",
+                (next_status, item_id),
+            )
         return {
             "verdict_id": verdict_id,
             "item": dict(item),
         }
+
+
+def get_user_preferences(user_id: str) -> dict[str, Any]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM user_preferences WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    if row:
+        return dict(row)
+    return {
+        "user_id": user_id,
+        "timezone": "Asia/Kolkata",
+        "review_time": "21:00",
+        "review_frequency": "daily",
+        "updated_at": "",
+    }
+
+
+def upsert_user_preferences(user_id: str, timezone_str: str, review_time: str, review_frequency: str) -> dict[str, Any]:
+    now = _now_iso()
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO user_preferences (user_id, timezone, review_time, review_frequency, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                timezone = excluded.timezone,
+                review_time = excluded.review_time,
+                review_frequency = excluded.review_frequency,
+                updated_at = excluded.updated_at
+            """,
+            (user_id, timezone_str, review_time, review_frequency, now),
+        )
+    return get_user_preferences(user_id)
+
+
+def get_pending_reviews(user_id: str, now_iso: str | None = None) -> list[dict[str, Any]]:
+    cutoff = now_iso or _now_iso()
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT bi.*, b.merchant, b.date, b.time, b.bill_type
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ?
+              AND (bi.review_status = 'pending_review' OR (bi.review_status = 'snoozed' AND bi.snooze_until <= ?))
+            ORDER BY b.id DESC, bi.id ASC
+            """,
+            (user_id, cutoff),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def update_item_review_status(
+    item_id: int,
+    user_id: str,
+    review_status: str,
+    snooze_until: str = "",
+) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            UPDATE bill_items
+            SET review_status = ?, snooze_until = ?
+            WHERE id = ? AND bill_id IN (SELECT id FROM bills WHERE user_id = ?)
+            """,
+            (review_status, snooze_until, item_id, user_id),
+        )
+        return cur.rowcount > 0
 
 
 def create_rule(

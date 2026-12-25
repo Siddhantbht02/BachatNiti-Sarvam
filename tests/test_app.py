@@ -433,6 +433,63 @@ def test_phase3_buckets_and_pending_review(tmp_path, monkeypatch) -> None:
         app.dependency_overrides.clear()
 
 
+def test_phase4_preferences_snooze_skip_transcribe_and_followup(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "p4.db"))
+    monkeypatch.setenv("SARVAM_API_KEY", "test-key")
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+
+    try:
+        # 1. Preferences with valid & invalid timezone
+        bad_tz = client.put("/preferences", json={"timezone": "Mars/Olympus", "review_time": "20:00"})
+        assert bad_tz.status_code == 400
+        good_tz = client.put("/preferences", json={"timezone": "Asia/Kolkata", "review_time": "20:30", "review_frequency": "daily"})
+        assert good_tz.status_code == 200
+        assert good_tz.json()["review_time"] == "20:30"
+
+        # 2. Add impulsive item -> appears in pending review queue
+        exp = client.post(
+            "/expenses",
+            json={"merchant": "Cafe", "date": "2026-12-12", "time": "23:15", "items": [{"name": "Brownie", "amount": 149}]},
+        ).json()
+        item_id = exp["items"][0]["id"]
+        pending = client.get("/reviews/pending").json()
+        assert pending["pending_count"] == 1
+
+        # 3. Skip keeps it pending; Snooze hides it until snooze_until
+        skip = client.post(f"/reviews/{item_id}/action", json={"action": "skip"})
+        assert skip.status_code == 200
+        assert client.get("/reviews/pending").json()["pending_count"] == 1
+
+        snooze = client.post(f"/reviews/{item_id}/action", json={"action": "snooze", "snooze_hours": 24})
+        assert snooze.status_code == 200
+        assert client.get("/reviews/pending").json()["pending_count"] == 0
+
+        # 4. Vague answer triggers follow-up; manual bucket_override wins
+        with patch("main.translate_text", new=AsyncMock(return_value={"translated_text": "ok"})), \
+             patch("main.evaluate_prism", new=AsyncMock(side_effect=Exception("offline"))):
+            vague = client.post(
+                "/answers",
+                json={"bill_id": exp["id"], "item_id": item_id, "worth_it": "No", "text": "ok", "bucket_override": "Essential"},
+            ).json()
+            assert vague["needs_followup"] is True
+            assert vague["followup_question"]
+            assert vague["bucket"] == "Essential"
+            assert "Essential" in vague["explanation"]
+
+        # 5. Voice transcription route
+        with patch("main.transcribe_audio", new=AsyncMock(return_value={"transcript": "bahut tired tha", "language_code": "hi-IN"})):
+            stt = client.post(
+                "/api/sarvam/transcribe",
+                files={"file": ("voice.webm", b"RIFFfake", "audio/webm")},
+                data={"language_code": "unknown"},
+            )
+            assert stt.status_code == 200
+            assert stt.json()["transcript"] == "bahut tired tha"
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_bill_list_get_and_patch_items(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "patch.db"))
     monkeypatch.delenv("SARVAM_API_KEY", raising=False)
@@ -559,5 +616,62 @@ def test_phase3_buckets_and_pending_review(tmp_path, monkeypatch) -> None:
         assert by_name["Chocolate Brownie"]["review_status"] == "pending_review"
         assert by_name["Netflix Plan"]["bucket"] == "Luxury"
         assert by_name["Netflix Plan"]["review_status"] == "pending_review"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_phase4_preferences_snooze_skip_transcribe_and_followup(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "p4.db"))
+    monkeypatch.setenv("SARVAM_API_KEY", "test-key")
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+
+    try:
+        # 1. Preferences with valid & invalid timezone
+        bad_tz = client.put("/preferences", json={"timezone": "Mars/Olympus", "review_time": "20:00"})
+        assert bad_tz.status_code == 400
+        good_tz = client.put("/preferences", json={"timezone": "Asia/Kolkata", "review_time": "20:30", "review_frequency": "daily"})
+        assert good_tz.status_code == 200
+        assert good_tz.json()["review_time"] == "20:30"
+
+        # 2. Add impulsive item -> appears in pending review queue
+        exp = client.post(
+            "/expenses",
+            json={"merchant": "Cafe", "date": "2026-12-12", "time": "23:15", "items": [{"name": "Brownie", "amount": 149}]},
+        ).json()
+        item_id = exp["items"][0]["id"]
+        pending = client.get("/reviews/pending").json()
+        assert pending["pending_count"] == 1
+
+        # 3. Skip keeps it pending; Snooze hides it until snooze_until
+        skip = client.post(f"/reviews/{item_id}/action", json={"action": "skip"})
+        assert skip.status_code == 200
+        assert client.get("/reviews/pending").json()["pending_count"] == 1
+
+        snooze = client.post(f"/reviews/{item_id}/action", json={"action": "snooze", "snooze_hours": 24})
+        assert snooze.status_code == 200
+        assert client.get("/reviews/pending").json()["pending_count"] == 0
+
+        # 4. Vague answer triggers follow-up; manual bucket_override wins
+        with patch("main.translate_text", new=AsyncMock(return_value={"translated_text": "ok"})), \
+             patch("main.evaluate_prism", new=AsyncMock(side_effect=Exception("offline"))):
+            vague = client.post(
+                "/answers",
+                json={"bill_id": exp["id"], "item_id": item_id, "worth_it": "No", "text": "ok", "bucket_override": "Essential"},
+            ).json()
+            assert vague["needs_followup"] is True
+            assert vague["followup_question"]
+            assert vague["bucket"] == "Essential"
+            assert "Essential" in vague["explanation"]
+
+        # 5. Voice transcription route
+        with patch("main.transcribe_audio", new=AsyncMock(return_value={"transcript": "bahut tired tha", "language_code": "hi-IN"})):
+            stt = client.post(
+                "/api/sarvam/transcribe",
+                files={"file": ("voice.webm", b"RIFFfake", "audio/webm")},
+                data={"language_code": "unknown"},
+            )
+            assert stt.status_code == 200
+            assert stt.json()["transcript"] == "bahut tired tha"
     finally:
         app.dependency_overrides.clear()
