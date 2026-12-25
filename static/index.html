@@ -39,6 +39,17 @@
       color: var(--text);
     }
 
+    html, body {
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+
+    *::-webkit-scrollbar {
+      display: none;
+      width: 0;
+      height: 0;
+    }
+
     body {
       margin: 0;
       font-family: "Host Grotesk", system-ui, -apple-system, sans-serif;
