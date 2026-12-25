@@ -4,52 +4,72 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BachatNiti — Audit, Rule, Next Bill</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
       color-scheme: dark;
-      --bg: #0b1120;
-      --surface: #111827;
-      --surface-raised: #182234;
-      --border: #283548;
-      --border-strong: #3b4d66;
-      --text: #f8fafc;
-      --text-secondary: #cbd5e1;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-      --accent-hover: #7dd3fc;
+      --bg: #0a0a0c;
+      --surface: #121315;
+      --surface-raised: #16161a;
+      --border: #222325;
+      --border-strong: #323438;
+      --text: #faf8f9;
+      --text-secondary: #e5e5e4;
+      --muted: #d6d6d5;
+      --accent: #c8303a;
+      --btn-fill: #16161a;
+      --btn-label: #fcfcfd;
       --ok: #22c55e;
-      --ok-surface: rgba(34, 197, 94, 0.14);
+      --ok-surface: rgba(34, 197, 94, 0.12);
       --warn: #f59e0b;
-      --warn-surface: rgba(245, 158, 11, 0.14);
+      --warn-surface: rgba(200, 48, 58, 0.14);
       --err: #ef4444;
-      --err-surface: rgba(239, 68, 68, 0.14);
-      --radius: 12px;
-      --radius-sm: 8px;
-      --shadow: 0 8px 24px -12px rgba(2, 6, 23, 0.65);
+      --err-surface: rgba(200, 48, 58, 0.18);
+      --radius: 0px;
+      --radius-sm: 0px;
+      --shadow: 0 24px 56px -24px rgba(0, 0, 0, 0.85);
     }
 
     * { box-sizing: border-box; }
 
     ::selection {
-      background: rgba(56, 189, 248, 0.28);
+      background: rgba(200, 48, 58, 0.35);
       color: var(--text);
     }
 
     body {
       margin: 0;
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: "Host Grotesk", system-ui, -apple-system, sans-serif;
       background: var(--bg);
       color: var(--text);
-      padding: 20px 16px 40px;
-      line-height: 1.5;
+      padding: 24px 16px 56px;
+      line-height: 1.55;
       -webkit-font-smoothing: antialiased;
+      position: relative;
+      overflow-x: hidden;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      top: -120px;
+      right: -80px;
+      width: 520px;
+      height: 520px;
+      background: radial-gradient(circle, rgba(200, 48, 58, 0.22), rgba(200, 48, 58, 0.05) 48%, transparent 72%);
+      pointer-events: none;
+      z-index: 0;
     }
 
     .container {
-      max-width: 760px;
+      position: relative;
+      z-index: 1;
+      max-width: 820px;
       margin: 0 auto;
       display: grid;
-      gap: 18px;
+      gap: 20px;
     }
 
     #app-shell:not(.hidden) {
@@ -210,8 +230,8 @@
       border-color: var(--border-strong);
     }
 
-    input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible {
-      outline: 2px solid var(--accent);
+    input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible {
+      outline: 2px solid var(--text);
       outline-offset: 2px;
     }
 
@@ -222,24 +242,25 @@
 
     button {
       min-height: 42px;
-      background: var(--accent);
-      color: #082f49;
-      border: 1px solid transparent;
-      border-radius: var(--radius-sm);
-      padding: 9px 16px;
-      font-weight: 650;
+      background: var(--btn-fill);
+      color: var(--btn-label);
+      border: 1px solid var(--border-strong);
+      border-radius: 0;
+      padding: 9px 18px;
+      font-weight: 500;
       font-family: inherit;
       cursor: pointer;
-      font-size: 0.9rem;
-      transition: background-color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+      font-size: 0.92rem;
+      transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
     }
 
     button:hover:not(:disabled) {
-      background: var(--accent-hover);
+      background: #1f2026;
+      border-color: #4a4c52;
     }
 
     button:active:not(:disabled) {
-      transform: translateY(1px);
+      background: #26272e;
     }
 
     button:disabled {
@@ -248,33 +269,34 @@
     }
 
     button.secondary {
-      background: var(--surface-raised);
+      background: transparent;
       color: var(--text);
       border-color: var(--border);
     }
 
     button.secondary:hover:not(:disabled) {
-      background: #223047;
+      background: var(--surface-raised);
       border-color: var(--border-strong);
     }
 
     button.danger {
       background: var(--err-surface);
       color: #fca5a5;
-      border-color: rgba(239, 68, 68, 0.35);
+      border-color: rgba(200, 48, 58, 0.5);
     }
 
     button.danger:hover:not(:disabled) {
-      background: rgba(239, 68, 68, 0.24);
+      background: rgba(200, 48, 58, 0.28);
     }
 
     button.ok {
-      background: var(--ok);
-      color: #052e16;
+      background: var(--btn-fill);
+      color: var(--text);
+      border-color: rgba(34, 197, 94, 0.55);
     }
 
     button.ok:hover:not(:disabled) {
-      background: #4ade80;
+      background: rgba(34, 197, 94, 0.16);
     }
 
     button.chip {
@@ -285,7 +307,7 @@
       padding: 6px 12px;
       font-size: 0.82rem;
       font-weight: 500;
-      border-radius: 999px;
+      border-radius: 0;
     }
 
     button.chip:hover:not(:disabled) {
@@ -294,19 +316,19 @@
     }
 
     button.chip.active {
-      background: var(--accent);
-      color: #082f49;
-      border-color: var(--accent);
-      font-weight: 650;
+      background: #222329;
+      color: var(--text);
+      border-color: var(--text);
+      font-weight: 600;
     }
 
     .badge {
       display: inline-flex;
       align-items: center;
       padding: 3px 10px;
-      border-radius: 999px;
+      border-radius: 0;
       font-size: 0.76rem;
-      font-weight: 600;
+      font-weight: 500;
       background: var(--surface-raised);
       color: var(--text-secondary);
       border: 1px solid var(--border);
@@ -316,19 +338,19 @@
     .badge.ok {
       background: var(--ok-surface);
       color: #86efac;
-      border-color: rgba(34, 197, 94, 0.3);
+      border-color: rgba(34, 197, 94, 0.35);
     }
 
     .badge.warn {
       background: var(--warn-surface);
-      color: #fcd34d;
-      border-color: rgba(245, 158, 11, 0.3);
+      color: #f4a3a8;
+      border-color: rgba(200, 48, 58, 0.55);
     }
 
     .badge.err {
       background: var(--err-surface);
       color: #fca5a5;
-      border-color: rgba(239, 68, 68, 0.3);
+      border-color: rgba(200, 48, 58, 0.65);
     }
 
     .item-row {
@@ -377,8 +399,14 @@
     <header class="card header-card">
       <div class="row" style="justify-content: space-between; flex-wrap: nowrap;">
         <div style="min-width: 0;">
-          <h1>BachatNiti</h1>
-          <div class="muted">Audit → Rule → Next Bill → Rule Kept or Broken</div>
+          <a href="/" style="display: inline-flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none;">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21V3z" />
+              <path d="M9 8h6M9 12h6M9 16h4" />
+            </svg>
+            <h1>BachatNiti</h1>
+          </a>
+          <div class="muted" style="margin-top: 2px;">Audit → Rule → Next Bill → Rule Kept or Broken</div>
         </div>
         <div class="row" style="flex-shrink: 0;">
           <span id="auth-badge" class="badge">Not signed in</span>
