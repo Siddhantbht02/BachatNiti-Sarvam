@@ -1,0 +1,553 @@
+"""SQLite persistence layer for ImpulseLedger / BachatNiti."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+DEFAULT_DB_PATH = Path(__file__).resolve().parent / "impulseledger.db"
+
+
+def get_db_path() -> Path:
+    custom = os.getenv("IMPULSELEDGER_DB_PATH", "").strip()
+    return Path(custom) if custom else DEFAULT_DB_PATH
+
+
+@contextmanager
+def get_conn() -> Iterator[sqlite3.Connection]:
+    conn = sqlite3.connect(str(get_db_path()), check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    try:
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def init_db() -> None:
+    """Create tables if they do not exist."""
+    with get_conn() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS bills (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                merchant TEXT NOT NULL DEFAULT 'Unknown Merchant',
+                bill_type TEXT NOT NULL DEFAULT 'food_delivery',
+                date TEXT DEFAULT '',
+                time TEXT DEFAULT '',
+                fees REAL NOT NULL DEFAULT 0,
+                taxes REAL NOT NULL DEFAULT 0,
+                discount REAL NOT NULL DEFAULT 0,
+                printed_total REAL NOT NULL DEFAULT 0,
+                computed_total REAL NOT NULL DEFAULT 0,
+                difference REAL NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'extracted',
+                triage_source TEXT NOT NULL DEFAULT 'prism',
+                is_replay INTEGER NOT NULL DEFAULT 0,
+                month TEXT NOT NULL DEFAULT '',
+                saved_name TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS monthly_baselines (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                label TEXT NOT NULL,
+                month TEXT NOT NULL DEFAULT '',
+                category TEXT NOT NULL DEFAULT 'grocery',
+                total_amount REAL NOT NULL DEFAULT 0,
+                items_json TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS bill_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                bill_id INTEGER NOT NULL REFERENCES bills(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                quantity REAL NOT NULL DEFAULT 1,
+                amount REAL NOT NULL DEFAULT 0,
+                category TEXT NOT NULL DEFAULT 'other',
+                priority REAL NOT NULL DEFAULT 0,
+                box_json TEXT DEFAULT 'null',
+                confidence REAL DEFAULT NULL,
+                flagged INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS verdicts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                item_id INTEGER NOT NULL REFERENCES bill_items(id) ON DELETE CASCADE,
+                bill_id INTEGER NOT NULL REFERENCES bills(id) ON DELETE CASCADE,
+                worth_it TEXT NOT NULL,
+                reason_tag TEXT DEFAULT '',
+                transcript TEXT DEFAULT '',
+                english_text TEXT DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                source_verdict_id INTEGER REFERENCES verdicts(id) ON DELETE SET NULL,
+                bill_type TEXT NOT NULL DEFAULT 'food_delivery',
+                category TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                condition TEXT NOT NULL,
+                time_window TEXT DEFAULT '',
+                amount REAL NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS rule_checks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                rule_id INTEGER NOT NULL REFERENCES rules(id) ON DELETE CASCADE,
+                bill_id INTEGER NOT NULL REFERENCES bills(id) ON DELETE CASCADE,
+                result TEXT NOT NULL,
+                estimate REAL NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(bills)").fetchall()}
+        if "month" not in cols:
+            conn.execute("ALTER TABLE bills ADD COLUMN month TEXT NOT NULL DEFAULT ''")
+        if "saved_name" not in cols:
+            conn.execute("ALTER TABLE bills ADD COLUMN saved_name TEXT NOT NULL DEFAULT ''")
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def create_bill(
+    user_id: str,
+    merchant: str,
+    bill_type: str,
+    date: str,
+    time: str,
+    fees: float,
+    taxes: float,
+    discount: float,
+    printed_total: float,
+    computed_total: float,
+    difference: float,
+    items: list[dict[str, Any]],
+    triage_source: str = "prism",
+    is_replay: bool = False,
+    month: str = "",
+) -> int:
+    derived_month = month or (date[:7] if len(date) >= 7 else datetime.now(timezone.utc).strftime("%Y-%m"))
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO bills (
+                user_id, merchant, bill_type, date, time,
+                fees, taxes, discount, printed_total, computed_total, difference,
+                status, triage_source, is_replay, month, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                merchant,
+                bill_type,
+                date,
+                time,
+                fees,
+                taxes,
+                discount,
+                printed_total,
+                computed_total,
+                difference,
+                triage_source,
+                1 if is_replay else 0,
+                derived_month,
+                _now_iso(),
+            ),
+        )
+        bill_id = int(cur.lastrowid)
+        for item in items:
+            conn.execute(
+                """
+                INSERT INTO bill_items (
+                    bill_id, name, quantity, amount, category,
+                    priority, box_json, confidence, flagged
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    bill_id,
+                    str(item.get("name", "Item")),
+                    float(item.get("quantity", 1) or 1),
+                    float(item.get("amount", 0) or 0),
+                    str(item.get("category", "other")),
+                    float(item.get("priority", 0) or 0),
+                    json.dumps(item.get("box")),
+                    item.get("confidence"),
+                    1 if item.get("flagged") else 0,
+                ),
+            )
+    return bill_id
+
+
+def get_bill_with_details(bill_id: int, user_id: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        bill_row = conn.execute(
+            "SELECT * FROM bills WHERE id = ? AND user_id = ?",
+            (bill_id, user_id),
+        ).fetchone()
+        if not bill_row:
+            return None
+        bill = dict(bill_row)
+        bill["is_replay"] = bool(bill["is_replay"])
+
+        items_rows = conn.execute(
+            "SELECT * FROM bill_items WHERE bill_id = ? ORDER BY id ASC",
+            (bill_id,),
+        ).fetchall()
+        items = []
+        for row in items_rows:
+            d = dict(row)
+            d["box"] = json.loads(d.pop("box_json") or "null")
+            d["flagged"] = bool(d["flagged"])
+            items.append(d)
+
+        verdicts_rows = conn.execute(
+            "SELECT * FROM verdicts WHERE bill_id = ? ORDER BY id ASC",
+            (bill_id,),
+        ).fetchall()
+
+        checks_rows = conn.execute(
+            """
+            SELECT rc.*, r.condition, r.category, r.reason, r.time_window
+            FROM rule_checks rc
+            JOIN rules r ON r.id = rc.rule_id
+            WHERE rc.bill_id = ?
+            ORDER BY rc.id ASC
+            """,
+            (bill_id,),
+        ).fetchall()
+
+        bill["items"] = items
+        bill["verdicts"] = [dict(r) for r in verdicts_rows]
+        bill["rule_checks"] = [dict(r) for r in checks_rows]
+        return bill
+
+
+def list_bills(user_id: str) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM bills WHERE user_id = ? ORDER BY id DESC",
+            (user_id,),
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["is_replay"] = bool(d["is_replay"])
+            out.append(d)
+        return out
+
+
+def update_bill_items_and_totals(
+    bill_id: int,
+    user_id: str,
+    time: str,
+    fees: float,
+    taxes: float,
+    discount: float,
+    printed_total: float,
+    computed_total: float,
+    difference: float,
+    items: list[dict[str, Any]],
+) -> bool:
+    with get_conn() as conn:
+        owner = conn.execute(
+            "SELECT id FROM bills WHERE id = ? AND user_id = ?",
+            (bill_id, user_id),
+        ).fetchone()
+        if not owner:
+            return False
+
+        conn.execute(
+            """
+            UPDATE bills
+            SET time = ?, fees = ?, taxes = ?, discount = ?,
+                printed_total = ?, computed_total = ?, difference = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (time, fees, taxes, discount, printed_total, computed_total, difference, bill_id, user_id),
+        )
+        for item in items:
+            if "id" in item and item["id"]:
+                conn.execute(
+                    """
+                    UPDATE bill_items
+                    SET name = ?, quantity = ?, amount = ?, category = ?
+                    WHERE id = ? AND bill_id = ?
+                    """,
+                    (
+                        str(item["name"]),
+                        float(item.get("quantity", 1) or 1),
+                        float(item.get("amount", 0) or 0),
+                        str(item.get("category", "other")),
+                        int(item["id"]),
+                        bill_id,
+                    ),
+                )
+    return True
+
+
+def get_past_verdicts_summary(user_id: str, limit: int = 10) -> list[str]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT bi.category, bi.name, v.worth_it, v.reason_tag, b.time
+            FROM verdicts v
+            JOIN bill_items bi ON bi.id = v.item_id
+            JOIN bills b ON b.id = v.bill_id
+            WHERE v.user_id = ?
+            ORDER BY v.id DESC
+            LIMIT ?
+            """,
+            (user_id, limit),
+        ).fetchall()
+    return [
+        f"{r['category']} ({r['name']} at {r['time'] or 'unknown'}): {r['worth_it']}"
+        + (f" [{r['reason_tag']}]" if r["reason_tag"] else "")
+        for r in rows
+    ]
+
+
+def save_verdict(
+    user_id: str,
+    bill_id: int,
+    item_id: int,
+    worth_it: str,
+    reason_tag: str,
+    transcript: str,
+    english_text: str,
+) -> dict[str, Any]:
+    with get_conn() as conn:
+        item = conn.execute(
+            """
+            SELECT bi.*, b.bill_type, b.time
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE bi.id = ? AND bi.bill_id = ? AND b.user_id = ?
+            """,
+            (item_id, bill_id, user_id),
+        ).fetchone()
+        if not item:
+            raise ValueError("Bill item not found for user")
+
+        cur = conn.execute(
+            """
+            INSERT INTO verdicts (
+                user_id, item_id, bill_id, worth_it, reason_tag, transcript, english_text, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (user_id, item_id, bill_id, worth_it, reason_tag, transcript, english_text, _now_iso()),
+        )
+        verdict_id = int(cur.lastrowid)
+        return {
+            "verdict_id": verdict_id,
+            "item": dict(item),
+        }
+
+
+def create_rule(
+    user_id: str,
+    source_verdict_id: int | None,
+    bill_type: str,
+    category: str,
+    reason: str,
+    condition: str,
+    time_window: str,
+    amount: float,
+    status: str = "active",
+) -> int:
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO rules (
+                user_id, source_verdict_id, bill_type, category,
+                reason, condition, time_window, amount, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                user_id,
+                source_verdict_id,
+                bill_type,
+                category,
+                reason,
+                condition,
+                time_window,
+                amount,
+                status,
+                _now_iso(),
+            ),
+        )
+        return int(cur.lastrowid)
+
+
+def get_active_rules(user_id: str) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM rules WHERE user_id = ? AND status = 'active' ORDER BY id DESC",
+            (user_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def replace_rule_checks_for_bill(bill_id: int, checks: list[dict[str, Any]]) -> None:
+    with get_conn() as conn:
+        conn.execute("DELETE FROM rule_checks WHERE bill_id = ?", (bill_id,))
+        for chk in checks:
+            conn.execute(
+                """
+                INSERT INTO rule_checks (rule_id, bill_id, result, estimate, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (chk["rule_id"], bill_id, chk["result"], chk["estimate"], _now_iso()),
+            )
+
+
+def get_summary(user_id: str) -> dict[str, Any]:
+    with get_conn() as conn:
+        spend_row = conn.execute(
+            "SELECT COUNT(*) AS bill_count, COALESCE(SUM(computed_total), 0) AS total_spend FROM bills WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        regret_row = conn.execute(
+            """
+            SELECT COUNT(*) AS count, COALESCE(SUM(bi.amount), 0) AS amount
+            FROM verdicts v
+            JOIN bill_items bi ON bi.id = v.item_id
+            WHERE v.user_id = ? AND v.worth_it IN ('No', 'Partly')
+            """,
+            (user_id,),
+        ).fetchone()
+        kept_row = conn.execute(
+            """
+            SELECT COUNT(*) AS kept_count, COALESCE(SUM(rc.estimate), 0) AS estimated_saved
+            FROM rule_checks rc
+            JOIN rules r ON r.id = rc.rule_id
+            WHERE r.user_id = ? AND rc.result = 'kept'
+            """,
+            (user_id,),
+        ).fetchone()
+        rules_rows = conn.execute(
+            "SELECT * FROM rules WHERE user_id = ? ORDER BY id DESC",
+            (user_id,),
+        ).fetchall()
+
+    return {
+        "bill_count": int(spend_row["bill_count"]),
+        "total_spend": round(float(spend_row["total_spend"]), 2),
+        "items_not_worth_it": int(regret_row["count"]),
+        "not_worth_it_spend": round(float(regret_row["amount"]), 2),
+        "rules_kept": int(kept_row["kept_count"]),
+        "estimated_not_spent": round(float(kept_row["estimated_saved"]), 2),
+        "active_rules": [dict(r) for r in rules_rows],
+    }
+
+
+def delete_user_data(user_id: str) -> None:
+    with get_conn() as conn:
+        conn.execute("DELETE FROM verdicts WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM rules WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM bills WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM monthly_baselines WHERE user_id = ?", (user_id,))
+
+
+def create_baseline(
+    user_id: str,
+    label: str,
+    month: str,
+    category: str,
+    items: list[dict[str, Any]],
+) -> int:
+    total = round(sum(float(i.get("amount", 0) or 0) for i in items), 2)
+    with get_conn() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO monthly_baselines (
+                user_id, label, month, category, total_amount, items_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (user_id, label, month, category, total, json.dumps(items), _now_iso()),
+        )
+        return int(cur.lastrowid)
+
+
+def list_baselines(user_id: str) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM monthly_baselines WHERE user_id = ? ORDER BY id DESC",
+            (user_id,),
+        ).fetchall()
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["items"] = json.loads(d.pop("items_json") or "[]")
+        out.append(d)
+    return out
+
+
+def get_baseline(baseline_id: int, user_id: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM monthly_baselines WHERE id = ? AND user_id = ?",
+            (baseline_id, user_id),
+        ).fetchone()
+    if not row:
+        return None
+    d = dict(row)
+    d["items"] = json.loads(d.pop("items_json") or "[]")
+    return d
+
+
+def get_items_for_month(user_id: str, month: str, category: str = "") -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        query = """
+            SELECT bi.*, b.merchant, b.date, b.time, b.month
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ? AND b.month = ?
+        """
+        params: list[Any] = [user_id, month]
+        if category and category.lower() != "all":
+            query += " AND LOWER(bi.category) = LOWER(?)"
+            params.append(category)
+        query += " ORDER BY bi.id ASC"
+        rows = conn.execute(query, params).fetchall()
+    return [dict(r) for r in rows]
+
+
+def save_bill_name(bill_id: int, user_id: str, saved_name: str) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE bills SET saved_name = ? WHERE id = ? AND user_id = ?",
+            (saved_name.strip(), bill_id, user_id),
+        )
+        return cur.rowcount > 0
+
+
+def list_named_bills(user_id: str) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, saved_name, merchant, computed_total, date, month
+            FROM bills
+            WHERE user_id = ? AND saved_name != ''
+            ORDER BY id DESC
+            """,
+            (user_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]

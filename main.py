@@ -1,11 +1,12 @@
-"""FastAPI entrypoint for BachatNiti: Supabase Auth + Sarvam AI (Extract, Prism, Translate)."""
+"""FastAPI entrypoint for BachatNiti / ImpulseLedger: Supabase Auth + Sarvam AI."""
 
 from __future__ import annotations
 
 import json
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
@@ -14,6 +15,35 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from auth import get_current_user, get_supabase_config, supabase_login, supabase_signup
+from checks import (
+    classify_reason_and_propose_rule,
+    compare_month_with_baseline,
+    compute_bill_totals,
+    evaluate_rules_for_bill,
+    normalize_extract_response,
+    pick_items_to_ask,
+)
+from db import (
+    create_baseline,
+    create_bill,
+    create_rule,
+    delete_user_data,
+    get_active_rules,
+    get_baseline,
+    get_bill_with_details,
+    get_items_for_month,
+    get_past_verdicts_summary,
+    get_summary,
+    init_db,
+    list_baselines,
+    list_bills,
+    list_named_bills,
+    replace_rule_checks_for_bill,
+    save_bill_name,
+    save_verdict,
+    update_bill_items_and_totals,
+)
+from fixtures.sample_bills import REPLAY_BILLS
 from sarvam import (
     SarvamAPIError,
     evaluate_prism,
@@ -29,10 +59,18 @@ load_dotenv()
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    yield
+
+
 app = FastAPI(
-    title="BachatNiti API",
-    description="Supabase Auth + Sarvam AI (Extract, Prism, Translate) starter backend.",
-    version="0.1.0",
+    title="ImpulseLedger (BachatNiti)",
+    description="Audit -> Rule -> Next Bill -> Rule Kept or Broken, powered by Supabase Auth & Sarvam AI.",
+    version="0.2.0",
+    lifespan=lifespan,
 )
 
 if STATIC_DIR.exists():
@@ -69,8 +107,83 @@ class TranslateRequest(BaseModel):
     enable_preprocessing: bool = True
 
 
+class BillItemPatch(BaseModel):
+    id: int | None = None
+    name: str
+    quantity: float = 1.0
+    amount: float = 0.0
+    category: str = "other"
+
+
+class PatchBillItemsRequest(BaseModel):
+    time: str = ""
+    fees: float = 0.0
+    taxes: float = 0.0
+    discount: float = 0.0
+    printed_total: float = 0.0
+    items: list[BillItemPatch]
+
+
+class AnswerRequest(BaseModel):
+    bill_id: int
+    item_id: int
+    worth_it: Literal["Yes", "Partly", "No"]
+    text: str = ""
+    reason_tag: str = ""
+
+
+class RuleCreateRequest(BaseModel):
+    source_verdict_id: int | None = None
+    bill_type: str = "food_delivery"
+    category: str
+    reason: str
+    condition: str
+    time_window: str = ""
+    amount: float = 0.0
+    status: Literal["active", "paused"] = "active"
+
+
+class QuickExpenseItem(BaseModel):
+    name: str
+    amount: float = Field(gt=0)
+    quantity: float = 1.0
+
+
+class QuickExpenseRequest(BaseModel):
+    merchant: str = "Quick Expense"
+    bill_type: str = "food_delivery"
+    date: str = ""
+    time: str = ""
+    items: list[QuickExpenseItem] = Field(min_length=1)
+    compare_with_bill_id: int | None = None
+
+
+class SaveBillNameRequest(BaseModel):
+    saved_name: str = Field(min_length=1, max_length=100)
+
+
+class BaselineItem(BaseModel):
+    name: str
+    amount: float = Field(ge=0)
+    category: str = "grocery"
+
+
+class BaselineCreateRequest(BaseModel):
+    label: str = "Monthly Grocery"
+    month: str
+    category: str = "grocery"
+    items: list[BaselineItem] = []
+    snapshot_from_existing: bool = False
+
+
 @app.get("/", include_in_schema=False)
-async def serve_index() -> FileResponse:
+@app.get("/landing", include_in_schema=False)
+async def serve_landing() -> FileResponse:
+    return FileResponse(STATIC_DIR / "landing.html")
+
+
+@app.get("/app", include_in_schema=False)
+async def serve_app() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 
@@ -104,6 +217,388 @@ async def auth_login(body: AuthCredentials) -> dict[str, Any]:
 @app.get("/api/me")
 async def auth_me(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     return {"user": user}
+
+
+# ---------------------------------------------------------------------------
+# ImpulseLedger Core Loop: /bills, /answers, /rules, /summary, /data
+# ---------------------------------------------------------------------------
+
+
+async def _finalize_bill(
+    user_id: str,
+    parsed: dict[str, Any],
+    compare_with_bill_id: int | None = None,
+    is_replay: bool = False,
+    warning: str = "",
+) -> dict[str, Any]:
+    """Shared pipeline: compute totals, triage items, persist bill, check rules, and compare."""
+    totals = compute_bill_totals(
+        items=parsed["items"],
+        fees=parsed.get("fees", 0.0),
+        taxes=parsed.get("taxes", 0.0),
+        discount=parsed.get("discount", 0.0),
+        printed_total=parsed.get("printed_total", 0.0),
+    )
+    triaged_items, triage_source = await pick_items_to_ask(
+        items=parsed["items"],
+        bill_time=parsed.get("time", ""),
+        past_verdicts=get_past_verdicts_summary(user_id),
+    )
+    bill_id = create_bill(
+        user_id=user_id,
+        merchant=parsed["merchant"],
+        bill_type=parsed.get("bill_type", "food_delivery"),
+        date=parsed.get("date", ""),
+        time=parsed.get("time", ""),
+        fees=parsed.get("fees", 0.0),
+        taxes=parsed.get("taxes", 0.0),
+        discount=parsed.get("discount", 0.0),
+        printed_total=parsed.get("printed_total", 0.0),
+        computed_total=totals["computed_total"],
+        difference=totals["difference"],
+        items=triaged_items,
+        triage_source=triage_source,
+        is_replay=is_replay,
+    )
+    rule_results = evaluate_rules_for_bill(
+        bill_type=parsed.get("bill_type", "food_delivery"),
+        bill_time=parsed.get("time", ""),
+        items=triaged_items,
+        rules=get_active_rules(user_id),
+    )
+    replace_rule_checks_for_bill(bill_id, rule_results)
+
+    bill = get_bill_with_details(bill_id, user_id)
+    if bill and warning:
+        bill["warning"] = warning
+    if bill and compare_with_bill_id:
+        ref = get_bill_with_details(compare_with_bill_id, user_id)
+        if ref:
+            cmp = compare_month_with_baseline(
+                baseline_items=ref["items"],
+                baseline_total=ref["computed_total"],
+                current_items=bill["items"],
+            )
+            bill["comparison"] = {
+                "saved_name": ref.get("saved_name") or ref["merchant"],
+                "reference_bill_id": ref["id"],
+                **cmp,
+            }
+    return bill or {"id": bill_id}
+
+
+@app.post("/bills")
+async def create_and_audit_bill(
+    file: UploadFile | None = File(None),
+    replay_id: str | None = Form(None),
+    language: str = Form("en-IN"),
+    compare_with_bill_id: int | None = Form(None),
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Upload a bill photo/PDF (processed in memory & discarded) or run a saved demo replay."""
+    user_id = str(user["id"])
+    is_replay = False
+    extract_warning = ""
+
+    if replay_id:
+        fixture = REPLAY_BILLS.get(replay_id)
+        if not fixture:
+            raise HTTPException(status_code=404, detail=f"Unknown replay_id '{replay_id}'")
+        parsed = {**fixture, "items": [dict(i) for i in fixture["items"]]}
+        is_replay = True
+    elif file is not None:
+        content = await file.read()
+        if not content:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+        content_type = file.content_type or "application/pdf"
+        filename = file.filename or "bill.pdf"
+        try:
+            raw = await extract_document(
+                file_bytes=content,
+                filename=filename,
+                content_type=content_type,
+                language=language,
+            )
+            parsed = normalize_extract_response(raw)
+        except SarvamAPIError as exc:
+            parsed = {
+                "merchant": filename,
+                "bill_type": "food_delivery",
+                "date": "",
+                "time": "",
+                "fees": 0.0,
+                "taxes": 0.0,
+                "discount": 0.0,
+                "printed_total": 0.0,
+                "items": [],
+            }
+            extract_warning = f"Sarvam Extract unavailable ({exc.message}); switched to manual entry."
+        finally:
+            del content
+    else:
+        raise HTTPException(status_code=400, detail="Provide either a bill file or a replay_id.")
+
+    return await _finalize_bill(
+        user_id=user_id,
+        parsed=parsed,
+        compare_with_bill_id=compare_with_bill_id,
+        is_replay=is_replay,
+        warning=extract_warning,
+    )
+
+
+@app.get("/bills/named")
+async def get_named_bills(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return {"bills": list_named_bills(str(user["id"]))}
+
+
+@app.post("/bills/{bill_id}/save-name")
+async def save_bill_with_name(
+    bill_id: int,
+    body: SaveBillNameRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    ok = save_bill_name(bill_id, str(user["id"]), body.saved_name)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Bill not found.")
+    return {"id": bill_id, "saved_name": body.saved_name.strip()}
+
+
+@app.get("/bills")
+async def get_user_bills(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return {"bills": list_bills(str(user["id"]))}
+
+
+@app.get("/bills/{bill_id}")
+async def get_bill(bill_id: int, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    bill = get_bill_with_details(bill_id, str(user["id"]))
+    if not bill:
+        raise HTTPException(status_code=404, detail="Bill not found.")
+    return bill
+
+
+@app.patch("/bills/{bill_id}/items")
+async def patch_bill_items(
+    bill_id: int,
+    body: PatchBillItemsRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Save user corrections to bill items/totals/time and re-run math & rule checks."""
+    user_id = str(user["id"])
+    existing = get_bill_with_details(bill_id, user_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Bill not found.")
+
+    items_dicts = [i.model_dump() for i in body.items]
+    totals = compute_bill_totals(
+        items=items_dicts,
+        fees=body.fees,
+        taxes=body.taxes,
+        discount=body.discount,
+        printed_total=body.printed_total,
+    )
+
+    update_bill_items_and_totals(
+        bill_id=bill_id,
+        user_id=user_id,
+        time=body.time,
+        fees=body.fees,
+        taxes=body.taxes,
+        discount=body.discount,
+        printed_total=body.printed_total,
+        computed_total=totals["computed_total"],
+        difference=totals["difference"],
+        items=items_dicts,
+    )
+
+    active_rules = get_active_rules(user_id)
+    rule_results = evaluate_rules_for_bill(
+        bill_type=existing["bill_type"],
+        bill_time=body.time,
+        items=items_dicts,
+        rules=active_rules,
+    )
+    replace_rule_checks_for_bill(bill_id, rule_results)
+    return get_bill_with_details(bill_id, user_id)  # type: ignore[return-value]
+
+
+@app.post("/answers")
+async def submit_answer(
+    body: AnswerRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Save a 'Worth it?' verdict, translate/tag reason, and propose a rule."""
+    user_id = str(user["id"])
+    bill = get_bill_with_details(body.bill_id, user_id)
+    if not bill:
+        raise HTTPException(status_code=404, detail="Bill not found.")
+
+    item = next((i for i in bill["items"] if i["id"] == body.item_id), None)
+    if not item:
+        raise HTTPException(status_code=404, detail="Bill item not found.")
+
+    analysis = await classify_reason_and_propose_rule(
+        worth_it=body.worth_it,
+        user_text=body.text,
+        item=item,
+        bill_type=bill["bill_type"],
+        bill_time=bill["time"],
+    )
+
+    chosen_tag = body.reason_tag.strip() or analysis["reason_tag"]
+    if analysis["proposed_rule"] and body.reason_tag.strip():
+        analysis["proposed_rule"]["reason"] = chosen_tag
+
+    saved = save_verdict(
+        user_id=user_id,
+        bill_id=body.bill_id,
+        item_id=body.item_id,
+        worth_it=body.worth_it,
+        reason_tag=chosen_tag,
+        transcript=analysis["transcript"],
+        english_text=analysis["english_text"],
+    )
+
+    return {
+        "verdict_id": saved["verdict_id"],
+        "worth_it": body.worth_it,
+        "reason_tag": chosen_tag,
+        "transcript": analysis["transcript"],
+        "english_text": analysis["english_text"],
+        "translate_source": analysis["translate_source"],
+        "tag_source": analysis["tag_source"],
+        "proposed_rule": analysis["proposed_rule"],
+    }
+
+
+@app.post("/rules")
+async def save_rule(
+    body: RuleCreateRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Accept or edit a proposed rule."""
+    user_id = str(user["id"])
+    rule_id = create_rule(
+        user_id=user_id,
+        source_verdict_id=body.source_verdict_id,
+        bill_type=body.bill_type,
+        category=body.category,
+        reason=body.reason,
+        condition=body.condition,
+        time_window=body.time_window,
+        amount=body.amount,
+        status=body.status,
+    )
+    return {"id": rule_id, **body.model_dump()}
+
+
+@app.get("/summary")
+async def summary(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return get_summary(str(user["id"]))
+
+
+@app.delete("/data")
+async def delete_all_user_data(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, str]:
+    delete_user_data(str(user["id"]))
+    return {"status": "deleted"}
+
+
+@app.post("/expenses")
+async def quick_add_expense(
+    body: QuickExpenseRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Quickly enter expenses; auto-categorises and flags impulsive items via Sarvam Prism."""
+    raw_items = [i.model_dump() for i in body.items]
+    parsed = {
+        "merchant": body.merchant,
+        "bill_type": body.bill_type,
+        "date": body.date,
+        "time": body.time,
+        "fees": 0.0,
+        "taxes": 0.0,
+        "discount": 0.0,
+        "printed_total": sum(i["amount"] for i in raw_items),
+        "items": raw_items,
+    }
+    return await _finalize_bill(
+        user_id=str(user["id"]),
+        parsed=parsed,
+        compare_with_bill_id=body.compare_with_bill_id,
+    )
+
+
+@app.post("/baselines")
+async def save_monthly_baseline(
+    body: BaselineCreateRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Save a monthly baseline (e.g. Monthly Grocery) from explicit items or an existing month."""
+    user_id = str(user["id"])
+    if body.snapshot_from_existing:
+        existing = get_items_for_month(user_id, body.month, body.category)
+        items = [
+            {"name": i["name"], "amount": i["amount"], "category": i["category"]}
+            for i in existing
+        ]
+    else:
+        items = [i.model_dump() for i in body.items]
+
+    if not items:
+        raise HTTPException(
+            status_code=400,
+            detail="No items found to save as baseline. Add items or pick a month with existing expenses.",
+        )
+
+    baseline_id = create_baseline(
+        user_id=user_id,
+        label=body.label,
+        month=body.month,
+        category=body.category,
+        items=items,
+    )
+    return get_baseline(baseline_id, user_id) or {"id": baseline_id}
+
+
+@app.get("/baselines")
+async def get_monthly_baselines(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return {"baselines": list_baselines(str(user["id"]))}
+
+
+@app.get("/compare")
+async def compare_monthly_expenses(
+    baseline_id: int,
+    month: str,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Compare a month's expenses against a saved baseline and surface extra expenses needing a reason."""
+    user_id = str(user["id"])
+    baseline = get_baseline(baseline_id, user_id)
+    if not baseline:
+        raise HTTPException(status_code=404, detail="Baseline not found.")
+
+    current_items = get_items_for_month(user_id, month, baseline["category"])
+    comparison = compare_month_with_baseline(
+        baseline_items=baseline["items"],
+        baseline_total=baseline["total_amount"],
+        current_items=current_items,
+    )
+    return {
+        "baseline": {
+            "id": baseline["id"],
+            "label": baseline["label"],
+            "month": baseline["month"],
+            "category": baseline["category"],
+            "total_amount": baseline["total_amount"],
+        },
+        "target_month": month,
+        **comparison,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Direct Sarvam Tool Endpoints (Extract, Prism, Translate)
+# ---------------------------------------------------------------------------
 
 
 @app.post("/api/sarvam/extract")

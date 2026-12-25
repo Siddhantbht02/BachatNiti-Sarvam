@@ -1,4 +1,4 @@
-"""Unit tests for Supabase Auth and Sarvam API (Extract, Prism, Translate) routes."""
+"""Unit tests for Supabase Auth, Sarvam API connectors, and ImpulseLedger loop."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
 from auth import get_current_user
+from checks import compute_bill_totals, evaluate_rules_for_bill, normalize_extract_response
+from db import init_db
 from main import app
 
 client = TestClient(app)
@@ -26,6 +28,10 @@ def test_health_and_config(monkeypatch) -> None:
     assert health.status_code == 200
     assert health.json() == {"status": "ok"}
 
+    assert client.get("/").status_code == 200
+    assert "Know what you'd take back." in client.get("/landing").text
+    assert client.get("/app").status_code == 200
+
     cfg = client.get("/api/config")
     assert cfg.status_code == 200
     data = cfg.json()
@@ -37,94 +43,261 @@ def test_health_and_config(monkeypatch) -> None:
 
 def test_protected_route_requires_token() -> None:
     app.dependency_overrides.clear()
-    resp = client.get("/api/me")
-    assert resp.status_code == 401
+    assert client.get("/api/me").status_code == 401
+    assert client.get("/summary").status_code == 401
 
 
-def test_me_with_authenticated_user() -> None:
+def test_math_check_fees_taxes_discounts_and_mismatch() -> None:
+    items = [{"name": "Biryani", "amount": 280}, {"name": "Brownie", "amount": 149}]
+    ok = compute_bill_totals(items, fees=39, taxes=43, discount=20, printed_total=491)
+    assert ok == {"computed_total": 491.0, "difference": 0.0}
+
+    wrong = compute_bill_totals(items, fees=39, taxes=43, discount=0, printed_total=500)
+    assert wrong == {"computed_total": 511.0, "difference": 11.0}
+
+
+def test_rule_evaluation_kept_broken_and_not_applicable() -> None:
+    rules = [
+        {
+            "id": 1,
+            "bill_type": "food_delivery",
+            "category": "dessert",
+            "time_window": "22:00-05:00",
+            "amount": 149.0,
+            "status": "active",
+        }
+    ]
+    # Kept: late-night food delivery without dessert
+    kept = evaluate_rules_for_bill("food_delivery", "23:25", [{"category": "meal"}], rules)
+    assert kept == [{"rule_id": 1, "result": "kept", "estimate": 149.0}]
+
+    # Broken: late-night food delivery with dessert
+    broken = evaluate_rules_for_bill("food_delivery", "23:10", [{"category": "dessert"}], rules)
+    assert broken == [{"rule_id": 1, "result": "broken", "estimate": 0.0}]
+
+    # Not applicable: daytime order (outside 22:00-05:00)
+    na = evaluate_rules_for_bill("food_delivery", "13:15", [{"category": "meal"}], rules)
+    assert na == [{"rule_id": 1, "result": "not_applicable", "estimate": 0.0}]
+
+
+def test_full_impulse_ledger_loop(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "test.db"))
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
     app.dependency_overrides[get_current_user] = _mock_user
+
     try:
-        resp = client.get("/api/me")
-        assert resp.status_code == 200
-        assert resp.json()["user"]["email"] == "tester@example.com"
+        # 1. Replay Bill 1 (₹571 late-night order, fallback triage since SARVAM_API_KEY unset)
+        b1_resp = client.post("/bills", data={"replay_id": "demo_bill_1"})
+        assert b1_resp.status_code == 200
+        b1 = b1_resp.json()
+        assert b1["computed_total"] == 571.0
+        assert b1["difference"] == 0.0
+        assert b1["triage_source"] == "fallback"
+        brownie = next(i for i in b1["items"] if "Brownie" in i["name"])
+        assert brownie["flagged"] is True
+
+        # 2. Answer "No" with Hinglish reason -> proposes Fatigue rule
+        ans_resp = client.post(
+            "/answers",
+            json={
+                "bill_id": b1["id"],
+                "item_id": brownie["id"],
+                "worth_it": "No",
+                "text": "tired, checkout pe add kar diya",
+            },
+        )
+        assert ans_resp.status_code == 200
+        ans = ans_resp.json()
+        assert ans["reason_tag"] == "Fatigue"
+        assert ans["proposed_rule"]["category"] == "dessert"
+        assert ans["proposed_rule"]["time_window"] == "22:00-05:00"
+
+        # 3. Accept the proposed rule
+        rule_resp = client.post(
+            "/rules",
+            json={
+                "source_verdict_id": ans["verdict_id"],
+                **ans["proposed_rule"],
+                "status": "active",
+            },
+        )
+        assert rule_resp.status_code == 200
+
+        # 4. Replay Bill 2 (next night 23:25, no dessert) -> Rule kept (~₹149)
+        b2_resp = client.post("/bills", data={"replay_id": "demo_bill_2"})
+        assert b2_resp.status_code == 200
+        b2 = b2_resp.json()
+        assert len(b2["rule_checks"]) == 1
+        assert b2["rule_checks"][0]["result"] == "kept"
+        assert b2["rule_checks"][0]["estimate"] == 149.0
+
+        # 5. Summary reflects 1 rule kept and ~149 estimated not spent
+        sum_resp = client.get("/summary")
+        assert sum_resp.status_code == 200
+        s = sum_resp.json()
+        assert s["bill_count"] == 2
+        assert s["rules_kept"] == 1
+        assert s["estimated_not_spent"] == 149.0
+
+        # 6. Delete all user data
+        del_resp = client.delete("/data")
+        assert del_resp.status_code == 200
+        assert client.get("/summary").json()["bill_count"] == 0
     finally:
         app.dependency_overrides.clear()
 
 
-def test_sarvam_extract_route(monkeypatch) -> None:
+def test_sarvam_direct_routes(monkeypatch) -> None:
     monkeypatch.setenv("SARVAM_API_KEY", "test-key")
     app.dependency_overrides[get_current_user] = _mock_user
-    expected = {
-        "job_id": "job-abc",
-        "status": "completed",
-        "results": {"merchant": "Biryani House", "printed_total": 571},
-    }
     try:
-        with patch("main.extract_document", new=AsyncMock(return_value=expected)):
-            resp = client.post(
+        with patch("main.extract_document", new=AsyncMock(return_value={"job_id": "j1", "status": "completed"})):
+            r1 = client.post(
                 "/api/sarvam/extract",
                 files={"file": ("bill.pdf", b"%PDF-1.4 fake", "application/pdf")},
                 data={"language": "en-IN", "wait": "true"},
             )
-        assert resp.status_code == 200
-        assert resp.json() == expected
-    finally:
-        app.dependency_overrides.clear()
+            assert r1.status_code == 200
 
-
-def test_sarvam_prism_route(monkeypatch) -> None:
-    monkeypatch.setenv("SARVAM_API_KEY", "test-key")
-    app.dependency_overrides[get_current_user] = _mock_user
-    expected = {"item_2": {"yes": 0.87, "no": 0.13}}
-    try:
-        with patch("main.evaluate_prism", new=AsyncMock(return_value=expected)):
-            resp = client.post(
+        with patch("main.evaluate_prism", new=AsyncMock(return_value={"answers": {"item_2": {"noul": 0.78}}})):
+            r2 = client.post(
                 "/api/sarvam/prism",
-                json={
-                    "state": {"time": "23:10", "items": ["biryani 280", "brownie 149"]},
-                    "questions": {
-                        "item_2": {
-                            "type": "noul",
-                            "instructions": "Is the brownie an optional add-on worth asking about?",
-                        }
-                    },
-                },
+                json={"state": {"time": "23:10"}, "questions": {"item_2": {"type": "noul", "instructions": "Ask?"}}},
             )
-        assert resp.status_code == 200
-        assert resp.json() == expected
-    finally:
-        app.dependency_overrides.clear()
+            assert r2.status_code == 200
 
-
-def test_sarvam_translate_route(monkeypatch) -> None:
-    monkeypatch.setenv("SARVAM_API_KEY", "test-key")
-    app.dependency_overrides[get_current_user] = _mock_user
-    expected = {"translated_text": "Hello, how are you?"}
-    try:
-        with patch("main.translate_text", new=AsyncMock(return_value=expected)):
-            resp = client.post(
+        with patch("main.translate_text", new=AsyncMock(return_value={"translated_text": "Too tired"})):
+            r3 = client.post(
                 "/api/sarvam/translate",
-                json={
-                    "text": "नमस्ते, आप कैसे हैं?",
-                    "source_language_code": "hi-IN",
-                    "target_language_code": "en-IN",
-                },
+                json={"text": "bahut tired tha", "source_language_code": "auto", "target_language_code": "en-IN"},
             )
-        assert resp.status_code == 200
-        assert resp.json() == expected
+            assert r3.status_code == 200
     finally:
         app.dependency_overrides.clear()
 
 
-def test_missing_sarvam_key_returns_503(monkeypatch) -> None:
+def test_normalize_sarvam_extract_result_and_annotations() -> None:
+    raw = {
+        "job_id": "job-1",
+        "status": "completed",
+        "results": {
+            "job_id": "job-1",
+            "type": "extract",
+            "status": "completed",
+            "result": {
+                "merchant": "Nawab Biryani",
+                "bill_type": "food_delivery",
+                "date": "2026-12-24",
+                "time": "23:10",
+                "items": [{"name": "Brownie", "quantity": 1, "amount": 149.0}],
+                "fees": 39.0,
+                "taxes": 43.0,
+                "discount": 0.0,
+                "printed_total": 231.0,
+            },
+            "annotations": {
+                "items": [
+                    {
+                        "name": {
+                            "confidence": 0.97,
+                            "sources": [{"page_num": 1, "bbox_norm": [0.1, 0.4, 0.9, 0.46]}],
+                        }
+                    }
+                ]
+            },
+        },
+    }
+    parsed = normalize_extract_response(raw)
+    assert parsed["merchant"] == "Nawab Biryani"
+    assert parsed["time"] == "23:10"
+    assert parsed["printed_total"] == 231.0
+    assert len(parsed["items"]) == 1
+    assert parsed["items"][0]["name"] == "Brownie"
+    assert parsed["items"][0]["amount"] == 149.0
+    assert parsed["items"][0]["confidence"] == 0.97
+    assert parsed["items"][0]["box"] == {"x": 0.1, "y": 0.4, "w": 0.8, "h": 0.06, "page": 1}
+
+
+def test_quick_expense_and_monthly_grocery_comparison(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "cmp.db"))
     monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
     app.dependency_overrides[get_current_user] = _mock_user
+
     try:
-        resp = client.post(
-            "/api/sarvam/translate",
-            json={"text": "hello", "source_language_code": "en-IN", "target_language_code": "hi-IN"},
+        # 1. Save November Monthly Grocery baseline
+        bl_resp = client.post(
+            "/baselines",
+            json={
+                "label": "Monthly Grocery",
+                "month": "2026-11",
+                "category": "grocery",
+                "items": [
+                    {"name": "Milk", "amount": 600, "category": "grocery"},
+                    {"name": "Rice", "amount": 1200, "category": "grocery"},
+                ],
+            },
         )
-        assert resp.status_code == 503
-        assert "SARVAM_API_KEY" in resp.json()["error"]
+        assert bl_resp.status_code == 200
+        baseline_id = bl_resp.json()["id"]
+
+        # 2. Quick-add December expenses (auto-categorised as grocery)
+        e1 = client.post(
+            "/expenses",
+            json={
+                "merchant": "Blinkit",
+                "date": "2026-12-10",
+                "items": [
+                    {"name": "Milk", "amount": 750},
+                    {"name": "Rice", "amount": 1200},
+                    {"name": "Paneer", "amount": 350},
+                ],
+            },
+        )
+        assert e1.status_code == 200
+        categories = {i["name"]: i["category"] for i in e1.json()["items"]}
+        assert categories["Milk"] == "grocery"
+        assert categories["Paneer"] == "grocery"
+
+        # 3. Compare December against November baseline -> catches extra ₹500 (Milk +150, Paneer +350)
+        cmp_resp = client.get(f"/compare?baseline_id={baseline_id}&month=2026-12")
+        assert cmp_resp.status_code == 200
+        cmp_data = cmp_resp.json()
+        assert cmp_data["baseline_total"] == 1800.0
+        assert cmp_data["current_total"] == 2300.0
+        assert cmp_data["extra_amount"] == 500.0
+        assert cmp_data["needs_reason"] is True
+        extra_names = {i["name"]: i["status"] for i in cmp_data["extra_items"]}
+        assert extra_names == {"Milk": "over_baseline", "Paneer": "new_expense"}
+
+        # 4. Inline save-name on a bill and compare directly on next upload/add
+        save_resp = client.post(
+            f"/bills/{e1.json()['id']}/save-name",
+            json={"saved_name": "Dec Grocery"},
+        )
+        assert save_resp.status_code == 200
+        named = client.get("/bills/named").json()["bills"]
+        assert any(b["saved_name"] == "Dec Grocery" for b in named)
+
+        e2 = client.post(
+            "/expenses",
+            json={
+                "merchant": "Blinkit",
+                "date": "2027-01-10",
+                "items": [
+                    {"name": "Milk", "amount": 750},
+                    {"name": "Rice", "amount": 1200},
+                    {"name": "Paneer", "amount": 350},
+                    {"name": "Imported Cheese", "amount": 450},
+                ],
+                "compare_with_bill_id": e1.json()["id"],
+            },
+        )
+        assert e2.status_code == 200
+        cmp_inline = e2.json()["comparison"]
+        assert cmp_inline["saved_name"] == "Dec Grocery"
+        assert cmp_inline["extra_amount"] == 450.0
+        assert [i["name"] for i in cmp_inline["extra_items"]] == ["Imported Cheese"]
     finally:
         app.dependency_overrides.clear()

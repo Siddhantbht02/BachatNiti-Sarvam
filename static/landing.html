@@ -1,0 +1,1179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BachatNiti — Know what you'd take back.</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0a0a0c;
+      --surface: #121315;
+      --surface-alt: #16161a;
+      --hairline: #222325;
+      --hairline-strong: #323438;
+      --text: #faf8f9;
+      --text-secondary: #e5e5e4;
+      --muted: #d6d6d5;
+      --inverse-bg: #efedef;
+      --inverse-text: #040404;
+      --accent: #c8303a;
+      --btn-fill: #16161a;
+      --btn-label: #fcfcfd;
+      --container: 1376px;
+      --margin: 24px;
+    }
+
+    * { box-sizing: border-box; }
+
+    ::selection {
+      background: rgba(200, 48, 58, 0.35);
+      color: var(--text);
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg);
+    }
+
+    body {
+      margin: 0;
+      font-family: "Host Grotesk", system-ui, -apple-system, sans-serif;
+      font-size: 16px;
+      line-height: 1.55;
+      color: var(--text);
+      background: var(--bg);
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    a:focus-visible, button:focus-visible {
+      outline: 2px solid var(--text);
+      outline-offset: 2px;
+    }
+
+    .wrap {
+      max-width: calc(var(--container) + var(--margin) * 2);
+      margin: 0 auto;
+      padding-left: var(--margin);
+      padding-right: var(--margin);
+    }
+
+    /* 1. Announcement */
+    .announcement {
+      padding: 14px var(--margin);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 0.875rem;
+      color: var(--muted);
+      text-align: center;
+    }
+
+    .badge-sharp {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      background: var(--btn-fill);
+      border: 1px solid var(--hairline);
+      color: var(--text);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: 0.02em;
+    }
+
+    .announcement a {
+      color: var(--text);
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+
+    /* 2. Site Header */
+    .site-header {
+      padding: 8px 0 0;
+    }
+
+    .header-bar {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 1.05rem;
+      letter-spacing: -0.01em;
+      color: var(--text);
+      flex-shrink: 0;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+      color: var(--muted);
+      font-size: 0.9375rem;
+    }
+
+    .nav-links a:hover {
+      color: var(--text);
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    /* Square Buttons (0px radius) */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 42px;
+      padding: 10px 18px;
+      font-family: inherit;
+      font-size: 0.9375rem;
+      font-weight: 500;
+      border-radius: 0;
+      border: 1px solid var(--hairline);
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn-primary {
+      background: var(--btn-fill);
+      color: var(--btn-label);
+      border-color: var(--hairline-strong);
+    }
+
+    .btn-primary:hover {
+      background: #1f2026;
+      border-color: #4a4c52;
+    }
+
+    .btn-secondary {
+      background: transparent;
+      color: var(--text);
+      border-color: var(--hairline);
+    }
+
+    .btn-secondary:hover {
+      background: var(--surface);
+      border-color: var(--hairline-strong);
+    }
+
+    /* Band spacing */
+    .band {
+      padding-top: 128px;
+      padding-bottom: 85px;
+    }
+
+    .band-hero {
+      padding-top: 112px;
+      padding-bottom: 85px;
+    }
+
+    /* 3. Hero */
+    .hero-head {
+      text-align: center;
+      max-width: 780px;
+      margin: 0 auto 56px;
+    }
+
+    .hero-title {
+      margin: 0 0 20px;
+      font-size: clamp(56px, 5.14vw, 74px);
+      font-weight: 500;
+      line-height: 1.04;
+      letter-spacing: -0.025em;
+      color: var(--text);
+    }
+
+    .hero-sub {
+      margin: 0 auto 28px;
+      max-width: 54ch;
+      font-size: 1.0625rem;
+      color: var(--muted);
+    }
+
+    .hero-actions {
+      display: flex;
+      justify-content: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .hero-stage {
+      position: relative;
+      margin: 0 auto;
+    }
+
+    /* Brand color used strictly as glow behind product frame */
+    .hero-stage::before {
+      content: "";
+      position: absolute;
+      top: -48px;
+      right: -24px;
+      width: 58%;
+      height: 70%;
+      background: radial-gradient(circle at 68% 34%, rgba(200, 48, 58, 0.34), rgba(200, 48, 58, 0.08) 48%, transparent 72%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* Sharp Browser Frame */
+    .browser-frame {
+      position: relative;
+      z-index: 1;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      box-shadow: 0 28px 64px -24px rgba(0, 0, 0, 0.85);
+    }
+
+    .browser-chrome {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--hairline);
+      background: #0e0f11;
+    }
+
+    .chrome-dots {
+      display: flex;
+      gap: 8px;
+    }
+
+    .chrome-dots span {
+      width: 8px;
+      height: 8px;
+      background: #2c2d31;
+      display: block;
+    }
+
+    .chrome-url {
+      font-size: 0.78rem;
+      color: var(--muted);
+      background: var(--bg);
+      border: 1px solid var(--hairline);
+      padding: 4px 14px;
+      min-width: 210px;
+      text-align: center;
+    }
+
+    .browser-body {
+      padding: 28px;
+      background: var(--bg);
+    }
+
+    /* Working Product UI Mockups inside Browser Frames */
+    .mock-shell {
+      display: grid;
+      grid-template-columns: 240px 1fr;
+      gap: 20px;
+    }
+
+    .mock-sidebar {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .mock-kicker {
+      font-size: 0.75rem;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .mock-stat-val {
+      font-size: 1.5rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+    }
+
+    .mock-rule-item {
+      border-top: 1px solid var(--hairline);
+      padding-top: 12px;
+      font-size: 0.85rem;
+      color: var(--text-secondary);
+    }
+
+    .mock-main {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      padding: 22px;
+      display: grid;
+      gap: 16px;
+    }
+
+    .mock-bill-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .mock-bill-head strong {
+      font-size: 1.05rem;
+      font-weight: 600;
+    }
+
+    .mock-items {
+      display: grid;
+      gap: 8px;
+    }
+
+    .mock-line {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 12px;
+      border: 1px solid var(--hairline);
+      background: var(--bg);
+      font-size: 0.9rem;
+    }
+
+    .mock-line.flagged {
+      border-color: rgba(200, 48, 58, 0.65);
+      background: rgba(200, 48, 58, 0.09);
+    }
+
+    .mock-tag-crimson {
+      display: inline-block;
+      margin-left: 10px;
+      padding: 2px 8px;
+      font-size: 0.74rem;
+      border: 1px solid rgba(200, 48, 58, 0.6);
+      color: #f4a3a8;
+      background: rgba(200, 48, 58, 0.14);
+    }
+
+    .mock-audit-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding-top: 8px;
+      border-top: 1px solid var(--hairline);
+    }
+
+    .mock-chips {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .mock-chip {
+      padding: 5px 12px;
+      border: 1px solid var(--hairline);
+      background: var(--btn-fill);
+      color: var(--text-secondary);
+      font-size: 0.82rem;
+    }
+
+    .mock-chip.selected {
+      border-color: var(--text);
+      color: var(--text);
+      background: #222329;
+    }
+
+    .mock-answer-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 10px 12px;
+      border: 1px solid var(--hairline);
+      background: var(--bg);
+      font-size: 0.86rem;
+      color: var(--text-secondary);
+    }
+
+    .hero-stats {
+      display: flex;
+      justify-content: flex-end;
+      gap: 40px;
+      flex-wrap: wrap;
+      margin-top: 28px;
+    }
+
+    .hero-stat {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hero-stat strong {
+      font-size: 1.125rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .hero-stat span {
+      font-size: 0.875rem;
+      color: var(--muted);
+    }
+
+    /* Section Headings */
+    .section-head {
+      text-align: center;
+      max-width: 680px;
+      margin: 0 auto 64px;
+    }
+
+    .section-head.left {
+      text-align: left;
+      margin: 0 0 48px;
+    }
+
+    .section-title {
+      margin: 0 0 14px;
+      font-size: clamp(32px, 3vw, 44px);
+      font-weight: 500;
+      line-height: 1.12;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+
+    .section-sub {
+      margin: 0;
+      color: var(--muted);
+      font-size: 1rem;
+    }
+
+    /* 4. Features (3 alternating rows) */
+    .feature-rows {
+      display: grid;
+      gap: 88px;
+    }
+
+    .feature-row {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 56px;
+      align-items: center;
+    }
+
+    .feature-row.reverse {
+      grid-template-columns: 0.85fr 1.15fr;
+    }
+
+    .feature-row.reverse .feature-media {
+      order: 2;
+    }
+
+    .feature-row.reverse .feature-copy {
+      order: 1;
+    }
+
+    .feature-copy h3 {
+      margin: 0 0 12px;
+      font-size: 1.625rem;
+      font-weight: 500;
+      letter-spacing: -0.015em;
+      color: var(--text);
+    }
+
+    .feature-copy p {
+      margin: 0 0 18px;
+      color: var(--muted);
+      max-width: 46ch;
+    }
+
+    .feature-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--text);
+      font-size: 0.9375rem;
+      font-weight: 500;
+    }
+
+    .feature-link:hover {
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+
+    /* 5. Testimonials (3 rows, author left, quote right) */
+    .testimonials-list {
+      display: grid;
+      gap: 36px;
+    }
+
+    .testimonial-row {
+      display: grid;
+      grid-template-columns: 280px 1fr;
+      gap: 32px;
+      padding-top: 28px;
+      border-top: 1px solid var(--hairline);
+      align-items: start;
+    }
+
+    .author-col {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .avatar {
+      width: 44px;
+      height: 44px;
+      background: var(--surface);
+      border: 1px solid var(--hairline-strong);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 600;
+      font-size: 0.9rem;
+      color: var(--text);
+      flex-shrink: 0;
+    }
+
+    .author-name {
+      font-weight: 500;
+      color: var(--text);
+      font-size: 0.95rem;
+    }
+
+    .author-role {
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+
+    .quote-col {
+      max-width: 68ch;
+    }
+
+    .quote-mark {
+      font-size: 1.5rem;
+      line-height: 1;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    .quote-text {
+      margin: 0;
+      color: var(--text-secondary);
+      font-size: 1.05rem;
+      line-height: 1.6;
+    }
+
+    /* 6. Download / Access (3 raised sharp cards) */
+    .access-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 20px;
+    }
+
+    .access-card {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      padding: 28px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .access-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+
+    .access-head svg {
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+
+    .access-card h3 {
+      margin: 0;
+      font-size: 1.15rem;
+      font-weight: 500;
+    }
+
+    .access-card p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .install-cmd {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.8rem;
+      color: var(--text-secondary);
+      background: var(--bg);
+      border: 1px solid var(--hairline);
+      padding: 8px 10px;
+      overflow-x: auto;
+    }
+
+    /* 7. FAQ (2-column grid, all visible) */
+    .faq-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 36px 48px;
+    }
+
+    .faq-item h3 {
+      margin: 0 0 8px;
+      font-size: 1.05rem;
+      font-weight: 500;
+      color: var(--text);
+    }
+
+    .faq-item p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+      max-width: 56ch;
+    }
+
+    /* 8. Footer */
+    .site-footer {
+      padding-top: 96px;
+      padding-bottom: 40px;
+    }
+
+    .footer-cols {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(140px, 200px));
+      gap: 40px;
+      margin-bottom: 64px;
+    }
+
+    .footer-col h4 {
+      margin: 0 0 12px;
+      font-size: 0.85rem;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .footer-col ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 8px;
+      font-size: 0.92rem;
+      color: var(--text-secondary);
+    }
+
+    .footer-col a:hover {
+      color: var(--text);
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+
+    .footer-wordmark {
+      margin: 0 0 24px;
+      font-size: clamp(54px, 13.5vw, 196px);
+      font-weight: 600;
+      line-height: 0.92;
+      letter-spacing: -0.04em;
+      color: var(--text);
+      user-select: none;
+    }
+
+    .footer-bottom {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 16px;
+      padding-top: 20px;
+      border-top: 1px solid var(--hairline);
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .footer-socials {
+      display: flex;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+
+    .footer-socials a:hover {
+      color: var(--text);
+    }
+
+    @media (max-width: 960px) {
+      .mock-shell { grid-template-columns: 1fr; }
+      .feature-row, .feature-row.reverse { grid-template-columns: 1fr; gap: 28px; }
+      .feature-row.reverse .feature-media,
+      .feature-row.reverse .feature-copy { order: initial; }
+      .testimonial-row { grid-template-columns: 1fr; gap: 16px; }
+      .access-grid { grid-template-columns: 1fr; }
+      .faq-grid { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 680px) {
+      .band { padding-top: 85px; padding-bottom: 64px; }
+      .band-hero { padding-top: 64px; padding-bottom: 64px; }
+      .header-bar { flex-wrap: wrap; gap: 12px; }
+      .nav-links { order: 3; width: 100%; justify-content: space-between; gap: 14px; font-size: 0.875rem; padding-top: 8px; border-top: 1px solid var(--hairline); }
+      .browser-body { padding: 16px; }
+      .hero-stats { justify-content: flex-start; gap: 20px; }
+      .footer-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <!-- 1. Announcement -->
+  <div class="announcement">
+    <span class="badge-sharp">New</span>
+    <span>BachatNiti now checks next-month bills against your saved grocery baseline.</span>
+    <a href="/app">Try the 60s demo →</a>
+  </div>
+
+  <!-- 2. Site Header -->
+  <header class="site-header">
+    <div class="wrap">
+      <div class="header-bar">
+        <a href="/" class="brand">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21V3z" />
+            <path d="M9 8h6M9 12h6M9 16h4" />
+          </svg>
+          <span>BachatNiti</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#features">Features</a>
+          <a href="#stories">Stories</a>
+          <a href="#access">Access</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+
+        <div class="header-actions">
+          <a href="/app" class="btn btn-secondary">Sign in</a>
+          <a href="/app" class="btn btn-primary">Open app</a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- 3. Hero -->
+    <section class="band-hero">
+      <div class="wrap">
+        <div class="hero-head">
+          <h1 class="hero-title">Know what you'd take back.</h1>
+          <p class="hero-sub">
+            Ask three quick questions about a bill, turn your answers into one rule, and check your next bill against it.
+          </p>
+          <div class="hero-actions">
+            <a href="/app" class="btn btn-primary">Open BachatNiti</a>
+            <a href="#features" class="btn btn-secondary">See how it works</a>
+          </div>
+        </div>
+
+        <div class="hero-stage">
+          <div class="browser-frame">
+            <div class="browser-chrome">
+              <div class="chrome-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              <div class="chrome-url">bachatniti.app/audit</div>
+              <span style="font-size: 0.75rem; color: var(--muted);">Sarvam Extract · Prism · Translate</span>
+            </div>
+            <div class="browser-body">
+              <div class="mock-shell">
+                <aside class="mock-sidebar">
+                  <div>
+                    <div class="mock-kicker">Estimated Not Spent</div>
+                    <div class="mock-stat-val">~₹149</div>
+                  </div>
+                  <div class="mock-rule-item">
+                    <div class="mock-kicker" style="margin-bottom: 4px;">Active Rule</div>
+                    No dessert add-ons after 10 pm
+                  </div>
+                  <div class="mock-rule-item">
+                    <div class="mock-kicker" style="margin-bottom: 4px;">Saved Baseline</div>
+                    Monthly Grocery · ₹2,300
+                  </div>
+                </aside>
+
+                <div class="mock-main">
+                  <div class="mock-bill-head">
+                    <strong>Nawab Biryani House — ₹571</strong>
+                    <span style="font-size: 0.85rem; color: var(--muted);">23:10 · Food Delivery</span>
+                  </div>
+
+                  <div class="mock-items">
+                    <div class="mock-line">
+                      <span>Hyderabadi Chicken Biryani</span>
+                      <span>₹280</span>
+                    </div>
+                    <div class="mock-line flagged">
+                      <span>Belgian Chocolate Brownie <span class="mock-tag-crimson">Flagged · Dessert</span></span>
+                      <span>₹149</span>
+                    </div>
+                    <div class="mock-line">
+                      <span>Masala Cola 300ml</span>
+                      <span>₹60</span>
+                    </div>
+                  </div>
+
+                  <div class="mock-audit-bar">
+                    <span style="font-size: 0.88rem; color: var(--muted);">Worth it?</span>
+                    <div class="mock-chips">
+                      <span class="mock-chip">Yes</span>
+                      <span class="mock-chip">Partly</span>
+                      <span class="mock-chip selected">No</span>
+                    </div>
+                  </div>
+
+                  <div class="mock-answer-row">
+                    <span>"tired, checkout pe add kar diya" → <strong>Fatigue</strong></span>
+                    <span style="color: var(--text);">Next bill: <strong>Rule kept (~₹149)</strong></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-stats">
+          <div class="hero-stat"><strong>3</strong><span>questions per bill</span></div>
+          <div class="hero-stat"><strong>60 sec</strong><span>to audit</span></div>
+          <div class="hero-stat"><strong>3</strong><span>Sarvam APIs</span></div>
+          <div class="hero-stat"><strong>0</strong><span>shame</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Features (3 alternating rows) -->
+    <section id="features" class="band">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 class="section-title">Made for how you actually spend</h2>
+          <p class="section-sub">No manual spreadsheets or monthly guilt charts—just one loop from receipt to next order.</p>
+        </div>
+
+        <div class="feature-rows">
+          <!-- Row 1: Mockup left, Copy right -->
+          <div class="feature-row">
+            <div class="feature-media">
+              <div class="browser-frame">
+                <div class="browser-chrome">
+                  <div class="chrome-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+                  <div class="chrome-url">Sarvam Extract</div>
+                  <span style="font-size: 0.75rem; color: var(--muted);">97% conf</span>
+                </div>
+                <div class="browser-body">
+                  <div class="mock-items">
+                    <div class="mock-line"><span>Milk 1L · <em>grocery</em></span><span>₹68</span></div>
+                    <div class="mock-line"><span>Whole Wheat Bread · <em>grocery</em></span><span>₹55</span></div>
+                    <div class="mock-line flagged"><span>Chocolate Brownie · <em>dessert</em></span><span>₹149</span></div>
+                    <div class="mock-line"><span>Fees &amp; GST</span><span>₹82</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="feature-copy">
+              <h3>Snap a bill, skip the typing</h3>
+              <p>
+                Click a photo or upload a PDF receipt. Sarvam Extract reads line items, fees, taxes, and timestamps with bounding boxes, then auto-categorises every item without manual tagging.
+              </p>
+              <a href="/app" class="feature-link">Try bill upload →</a>
+            </div>
+          </div>
+
+          <!-- Row 2: Copy left, Mockup right -->
+          <div class="feature-row reverse">
+            <div class="feature-media">
+              <div class="browser-frame">
+                <div class="browser-chrome">
+                  <div class="chrome-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+                  <div class="chrome-url">Sarvam Translate + Prism</div>
+                  <span style="font-size: 0.75rem; color: var(--muted);">mayura:v1</span>
+                </div>
+                <div class="browser-body">
+                  <div class="mock-main" style="border: none; padding: 0; background: transparent;">
+                    <div class="mock-answer-row">
+                      <span>Hinglish input: "raat ko thak gaya tha, add kar diya"</span>
+                    </div>
+                    <div class="mock-answer-row">
+                      <span>Translated: "I was tired at night, added it at checkout"</span>
+                      <span class="mock-tag-crimson">Fatigue</span>
+                    </div>
+                    <div class="mock-line">
+                      <span>Proposed rule: No dessert add-ons after 10 pm</span>
+                      <span class="mock-chip selected">Accept</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="feature-copy">
+              <h3>Answer in Hinglish, get one rule</h3>
+              <p>
+                Sarvam Prism picks up to three add-ons worth asking about using your past answers. Reply "Yes", "Partly", or "No" in Hinglish or English and accept a rule tailored to the reason.
+              </p>
+              <a href="/app" class="feature-link">See the audit flow →</a>
+            </div>
+          </div>
+
+          <!-- Row 3: Mockup left, Copy right -->
+          <div class="feature-row">
+            <div class="feature-media">
+              <div class="browser-frame">
+                <div class="browser-chrome">
+                  <div class="chrome-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+                  <div class="chrome-url">Next-Bill Check</div>
+                  <span style="font-size: 0.75rem; color: var(--muted);">vs Monthly Grocery</span>
+                </div>
+                <div class="browser-body">
+                  <div class="mock-items">
+                    <div class="mock-line"><span>Saved: Monthly Grocery</span><span>₹1,800</span></div>
+                    <div class="mock-line flagged"><span>Imported Cheese <span class="mock-tag-crimson">New expense</span></span><span>+₹450</span></div>
+                    <div class="mock-line"><span>Late-night rule: No dessert after 10 pm</span><span>Kept (~₹149)</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="feature-copy">
+              <h3>Check the next bill automatically</h3>
+              <p>
+                Save any bill by name—like Monthly Grocery—and select it when uploading next month's bill. BachatNiti surfaces extra expenses, asks why they happened, and tracks kept rules.
+              </p>
+              <a href="/app" class="feature-link">Compare a saved bill →</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Testimonials (3 rows) -->
+    <section id="stories" class="band">
+      <div class="wrap">
+        <div class="section-head left">
+          <h2 class="section-title">People who check their next bill</h2>
+          <p class="section-sub">Built for late-night food orders, quick-commerce carts, and monthly grocery runs.</p>
+        </div>
+
+        <div class="testimonials-list">
+          <article class="testimonial-row">
+            <div class="author-col">
+              <div class="avatar" aria-hidden="true">AR</div>
+              <div>
+                <div class="author-name">Aarav Rao</div>
+                <div class="author-role">M.Tech student, Bengaluru</div>
+              </div>
+            </div>
+            <div class="quote-col">
+              <div class="quote-mark" aria-hidden="true">“</div>
+              <p class="quote-text">
+                Every budgeting app made me feel bad about a ₹14,000 monthly total without telling me what to change. BachatNiti flagged the ₹149 brownie I kept adding after 11 pm—seeing "Rule kept" on the next order actually stuck.
+              </p>
+            </div>
+          </article>
+
+          <article class="testimonial-row">
+            <div class="author-col">
+              <div class="avatar" aria-hidden="true">NK</div>
+              <div>
+                <div class="author-name">Neha Kulkarni</div>
+                <div class="author-role">Product designer, Pune</div>
+              </div>
+            </div>
+            <div class="quote-col">
+              <div class="quote-mark" aria-hidden="true">“</div>
+              <p class="quote-text">
+                I saved our November Blinkit order as "Monthly Grocery" and uploaded December's bill right next to it. It immediately pulled out the two extra snacks that pushed the bill up and asked why.
+              </p>
+            </div>
+          </article>
+
+          <article class="testimonial-row">
+            <div class="author-col">
+              <div class="avatar" aria-hidden="true">RV</div>
+              <div>
+                <div class="author-name">Rohan Verma</div>
+                <div class="author-role">Software engineer, Gurugram</div>
+              </div>
+            </div>
+            <div class="quote-col">
+              <div class="quote-mark" aria-hidden="true">“</div>
+              <p class="quote-text">
+                Being able to type "thak gaya tha, checkout pe add kar diya" and have it translated, tagged as Fatigue, and turned into a concrete 10 pm rule takes less than a minute.
+              </p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Access / Download (3 platforms) -->
+    <section id="access" class="band">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 class="section-title">Use BachatNiti wherever you order</h2>
+          <p class="section-sub">Open it straight from your phone camera, desktop browser, or run the FastAPI stack locally.</p>
+        </div>
+
+        <div class="access-grid">
+          <div class="access-card">
+            <div>
+              <div class="access-head">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <rect x="6" y="2" width="12" height="20" />
+                  <path d="M11 18h2" />
+                </svg>
+                <h3>Phone Camera Web App</h3>
+              </div>
+              <p>Tap to snap a photo of any receipt straight from your mobile browser with instant Sarvam Extract parsing.</p>
+            </div>
+            <a href="/app" class="btn btn-primary">Open on phone</a>
+          </div>
+
+          <div class="access-card">
+            <div>
+              <div class="access-head">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <rect x="2" y="3" width="20" height="14" />
+                  <path d="M8 21h8M12 17v4" />
+                </svg>
+                <h3>Desktop Browser</h3>
+              </div>
+              <p>Upload PDF invoices, edit extracted line items, compare saved monthly bills, and manage your rules.</p>
+            </div>
+            <a href="/app" class="btn btn-primary">Launch web app</a>
+          </div>
+
+          <div class="access-card">
+            <div>
+              <div class="access-head">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <path d="M4 17l6-5-6-5M12 19h8" />
+                </svg>
+                <h3>Local FastAPI + SQLite</h3>
+              </div>
+              <p>Self-host with your own Supabase Auth and Sarvam AI API keys in under two minutes.</p>
+            </div>
+            <div class="install-cmd">uvicorn main:app --reload</div>
+            <a href="/docs" class="btn btn-secondary">View API docs</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. FAQ (6 questions, 2 columns, all visible) -->
+    <section id="faq" class="band">
+      <div class="wrap">
+        <div class="section-head left">
+          <h2 class="section-title">Good questions</h2>
+        </div>
+
+        <div class="faq-grid">
+          <div class="faq-item">
+            <h3>Is BachatNiti free to try?</h3>
+            <p>Yes. You can run the 60-second demo replay or connect your own Supabase and Sarvam AI keys to audit bills locally or online.</p>
+          </div>
+
+          <div class="faq-item">
+            <h3>How does it understand Hinglish answers?</h3>
+            <p>Hinglish and Hindi answers are translated to clean English using Sarvam Translate (mayura:v1) and tagged into spending reasons with Sarvam Prism.</p>
+          </div>
+
+          <div class="faq-item">
+            <h3>What happens to my uploaded receipt photos?</h3>
+            <p>Uploaded images and PDFs are sent to Sarvam Extract in memory and discarded immediately after extraction—only structured fields stay in your ledger, and you can delete all data anytime.</p>
+          </div>
+
+          <div class="faq-item">
+            <h3>How does Monthly Grocery comparison work?</h3>
+            <p>Save any bill with a name like "Monthly Grocery". When you upload or add next month's bill, select that saved name to see new or over-baseline items and record why they happened.</p>
+          </div>
+
+          <div class="faq-item">
+            <h3>Can I fix mistakes if extraction misses an amount?</h3>
+            <p>Yes. Every extracted item name, amount, category, fee, tax, and order time is editable, and totals and rule checks are always computed deterministically in Python.</p>
+          </div>
+
+          <div class="faq-item">
+            <h3>Why ask "Worth it?" instead of giving a budget score?</h3>
+            <p>BachatNiti treats spending reflection as your decision, not a grade. Asking "Worth it?" with Yes, Partly, or No helps surface patterns without shaming.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 8. Footer -->
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-cols">
+        <div class="footer-col">
+          <h4>App</h4>
+          <ul>
+            <li><a href="/app">Open BachatNiti</a></li>
+            <li><a href="#features">How it works</a></li>
+            <li><a href="#access">Access</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Sarvam Stack</h4>
+          <ul>
+            <li><a href="/docs">Sarvam Extract</a></li>
+            <li><a href="/docs">Sarvam Prism</a></li>
+            <li><a href="/docs">Sarvam Translate</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Resources</h4>
+          <ul>
+            <li><a href="#stories">Stories</a></li>
+            <li><a href="#faq">FAQ</a></li>
+            <li><a href="/api/health">System Health</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-wordmark" aria-hidden="true">BachatNiti</div>
+
+      <div class="footer-bottom">
+        <span>© 2026 BachatNiti · Audit → Rule → Next Bill</span>
+        <div class="footer-socials">
+          <a href="/app">Launch App</a>
+          <a href="/docs">API Docs</a>
+          <a href="https://github.com/Siddhantbht02/BachatNiti-Sarvam" target="_blank" rel="noopener">GitHub</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

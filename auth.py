@@ -75,6 +75,23 @@ async def get_current_user(
     return await verify_supabase_token(credentials.credentials)
 
 
+async def _supabase_auth_post(
+    url: str,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+    fallback_msg: str,
+) -> dict[str, Any]:
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(url, headers=headers, json=payload)
+    data = resp.json()
+    if resp.status_code >= 400:
+        raise HTTPException(
+            status_code=resp.status_code,
+            detail=data.get("error_description") or data.get("msg") or data.get("message") or fallback_msg,
+        )
+    return data
+
+
 async def supabase_signup(email: str, password: str) -> dict[str, Any]:
     """Create a new user via Supabase Auth REST API.
 
@@ -85,52 +102,32 @@ async def supabase_signup(email: str, password: str) -> dict[str, Any]:
     secret_key = _get_supabase_secret_key()
 
     if secret_key:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(
-                f"{supabase_url}/auth/v1/admin/users",
-                headers={
-                    "apikey": secret_key,
-                    "Authorization": f"Bearer {secret_key}",
-                    "Content-Type": "application/json",
-                },
-                json={"email": email, "password": password, "email_confirm": True},
-            )
-        data = resp.json()
-        if resp.status_code >= 400:
-            raise HTTPException(
-                status_code=resp.status_code,
-                detail=data.get("msg") or data.get("error_description") or data.get("message") or "Signup failed",
-            )
+        await _supabase_auth_post(
+            f"{supabase_url}/auth/v1/admin/users",
+            headers={
+                "apikey": secret_key,
+                "Authorization": f"Bearer {secret_key}",
+                "Content-Type": "application/json",
+            },
+            payload={"email": email, "password": password, "email_confirm": True},
+            fallback_msg="Signup failed",
+        )
         return await supabase_login(email, password)
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.post(
-            f"{supabase_url}/auth/v1/signup",
-            headers={"apikey": publishable_key, "Content-Type": "application/json"},
-            json={"email": email, "password": password},
-        )
-    data = resp.json()
-    if resp.status_code >= 400:
-        raise HTTPException(
-            status_code=resp.status_code,
-            detail=data.get("msg") or data.get("error_description") or data.get("message") or "Signup failed",
-        )
-    return data
+    return await _supabase_auth_post(
+        f"{supabase_url}/auth/v1/signup",
+        headers={"apikey": publishable_key, "Content-Type": "application/json"},
+        payload={"email": email, "password": password},
+        fallback_msg="Signup failed",
+    )
 
 
 async def supabase_login(email: str, password: str) -> dict[str, Any]:
     """Sign in with email and password via Supabase Auth REST API."""
-    supabase_url, anon_key = _require_supabase_config()
-    async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.post(
-            f"{supabase_url}/auth/v1/token?grant_type=password",
-            headers={"apikey": anon_key, "Content-Type": "application/json"},
-            json={"email": email, "password": password},
-        )
-    data = resp.json()
-    if resp.status_code >= 400:
-        raise HTTPException(
-            status_code=resp.status_code,
-            detail=data.get("error_description") or data.get("msg") or data.get("message") or "Login failed",
-        )
-    return data
+    supabase_url, publishable_key = _require_supabase_config()
+    return await _supabase_auth_post(
+        f"{supabase_url}/auth/v1/token?grant_type=password",
+        headers={"apikey": publishable_key, "Content-Type": "application/json"},
+        payload={"email": email, "password": password},
+        fallback_msg="Login failed",
+    )
