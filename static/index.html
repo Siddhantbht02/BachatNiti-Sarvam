@@ -533,7 +533,7 @@
     /* Monthly Charts */
     .charts-grid {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: 1fr;
       gap: 14px;
       margin-top: 14px;
       padding-top: 14px;
@@ -657,7 +657,7 @@
     .cal-scale-bar {
       flex: 1;
       height: 6px;
-      background: linear-gradient(90deg, #2563eb, #9333ea, #c8303a);
+      background: linear-gradient(90deg, #2563eb, #d97706, #c8303a);
       border: 1px solid var(--border);
     }
 
@@ -1853,7 +1853,7 @@
       setTimeout(() => recorder.stop(), 4000);
     }
 
-    const PIE_COLORS = ["#c8303a", "#faf8f9", "#8c93a0", "#5b6270", "#d97706", "#22c55e", "#38bdf8", "#a855f7"];
+    const PIE_COLORS = ["#c8303a", "#faf8f9", "#2563eb", "#d97706", "#22c55e", "#8c93a0", "#5b6270", "#e5e5e4"];
     let cachedMonthlyStats = null;
     let selectedCalDay = "";
 
