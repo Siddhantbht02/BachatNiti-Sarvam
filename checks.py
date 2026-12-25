@@ -20,6 +20,14 @@ ITEM_CATEGORIES = [
     "subscription",
     "other",
 ]
+ITEM_BUCKETS = ["Essential", "Luxury", "Impulsive"]
+
+BUCKET_RULES: dict[str, str] = {
+    "Essential": "Everyday needs: groceries, daily transport/travel, and regular meals.",
+    "Luxury": "Planned upgrades & non-essential wants: shopping, subscriptions, or high-value meals (> ₹500).",
+    "Impulsive": "Unplanned add-ons, desserts, snacks, or late-night (10 pm–5 am) treats.",
+}
+
 REASON_TAGS = ["Craving", "Convenience", "Peer pressure", "Sale bait", "Fatigue", "Other"]
 
 REASON_RULE_TEMPLATES: dict[str, dict[str, str]] = {
@@ -151,6 +159,21 @@ def _guess_category(name: str) -> str:
     return "other"
 
 
+def guess_bucket(category: str, amount: float, bill_time: str) -> str:
+    """Deterministic bucket classification rule for Essential, Luxury, or Impulsive."""
+    cat = (category or "other").lower()
+    bill_mins = _parse_minutes(bill_time)
+    late_night = bill_mins is not None and (bill_mins >= 22 * 60 or bill_mins < 5 * 60)
+
+    if cat in {"dessert", "snack", "add_on"} or (late_night and cat in {"beverage", "other"}):
+        return "Impulsive"
+    if cat in {"shopping", "subscription"} or (cat in {"meal", "beverage"} and float(amount or 0) > 500):
+        return "Luxury"
+    if cat in {"grocery", "transport", "meal", "beverage"}:
+        return "Essential"
+    return "Impulsive" if float(amount or 0) <= 250 else "Luxury"
+
+
 def rule_based_item_picker(items: list[dict[str, Any]], bill_time: str) -> list[dict[str, Any]]:
     """Fallback item scorer when Sarvam Prism is unavailable."""
     bill_mins = _parse_minutes(bill_time)
@@ -158,15 +181,27 @@ def rule_based_item_picker(items: list[dict[str, Any]], bill_time: str) -> list[
     scored: list[dict[str, Any]] = []
     for item in items:
         name = str(item.get("name", "Item"))
+        amt = float(item.get("amount", 0) or 0)
         cat = str(item.get("category") or _guess_category(name))
+        bucket = str(item.get("bucket") or guess_bucket(cat, amt, bill_time))
+        review_status = "pending_review" if bucket in {"Luxury", "Impulsive"} else "none"
         score = 0.25
         if cat in {"dessert", "snack", "beverage", "add_on"}:
             score += 0.45
         if late_night and cat in {"dessert", "snack", "beverage"}:
             score += 0.15
-        if float(item.get("amount", 0) or 0) <= 200:
+        if amt <= 200:
             score += 0.05
-        scored.append({**item, "category": cat, "priority": round(min(score, 0.99), 4), "flagged": False})
+        scored.append(
+            {
+                **item,
+                "category": cat,
+                "bucket": bucket,
+                "review_status": review_status,
+                "priority": round(min(score, 0.99), 4),
+                "flagged": False,
+            }
+        )
     return _flag_top_three(scored)
 
 
@@ -201,6 +236,11 @@ async def pick_items_to_ask(
             "instructions": f"Which category best fits '{name}'?",
             "options": ITEM_CATEGORIES,
         }
+        questions[f"bucket_{idx}"] = {
+            "type": "choice",
+            "instructions": f"Classify '{name}' (₹{amount}) as Essential, Luxury, or Impulsive.",
+            "options": ITEM_BUCKETS,
+        }
 
     state = {
         "time": bill_time or "unknown",
@@ -215,9 +255,22 @@ async def pick_items_to_ask(
         for idx, item in enumerate(items):
             ask_ans = answers.get(f"ask_{idx}", {})
             cat_ans = answers.get(f"cat_{idx}", {})
+            bucket_ans = answers.get(f"bucket_{idx}", {})
             priority = float(ask_ans.get("noul", 0.0) or 0.0)
+            amt = float(item.get("amount", 0) or 0)
             cat = _pick_top_choice(cat_ans) or _guess_category(str(item.get("name", "")))
-            enriched.append({**item, "category": cat, "priority": round(priority, 4), "flagged": False})
+            bucket = _pick_top_choice(bucket_ans) or guess_bucket(cat, amt, bill_time)
+            review_status = "pending_review" if bucket in {"Luxury", "Impulsive"} else "none"
+            enriched.append(
+                {
+                    **item,
+                    "category": cat,
+                    "bucket": bucket,
+                    "review_status": review_status,
+                    "priority": round(priority, 4),
+                    "flagged": False,
+                }
+            )
         return _flag_top_three(enriched), "prism"
     except (SarvamAPIError, Exception):
         return rule_based_item_picker(items, bill_time), "fallback"

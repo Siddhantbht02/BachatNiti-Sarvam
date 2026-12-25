@@ -401,6 +401,38 @@ def test_phase2_storage_unit_price_low_confidence_and_duplicates(tmp_path, monke
         app.dependency_overrides.clear()
 
 
+def test_phase3_buckets_and_pending_review(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "p3.db"))
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+
+    try:
+        res = client.post(
+            "/expenses",
+            json={
+                "merchant": "Mixed Store",
+                "date": "2026-12-10",
+                "time": "23:10",
+                "items": [
+                    {"name": "Milk", "amount": 68},
+                    {"name": "Chocolate Brownie", "amount": 149},
+                    {"name": "Netflix Plan", "amount": 649},
+                ],
+            },
+        )
+        assert res.status_code == 200
+        by_name = {i["name"]: i for i in res.json()["items"]}
+        assert by_name["Milk"]["bucket"] == "Essential"
+        assert by_name["Milk"]["review_status"] == "none"
+        assert by_name["Chocolate Brownie"]["bucket"] == "Impulsive"
+        assert by_name["Chocolate Brownie"]["review_status"] == "pending_review"
+        assert by_name["Netflix Plan"]["bucket"] == "Luxury"
+        assert by_name["Netflix Plan"]["review_status"] == "pending_review"
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_bill_list_get_and_patch_items(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "patch.db"))
     monkeypatch.delenv("SARVAM_API_KEY", raising=False)
@@ -495,5 +527,37 @@ def test_phase2_storage_unit_price_low_confidence_and_duplicates(tmp_path, monke
             )
             assert r2.status_code == 200
             assert r2.json()["duplicate_of"]["id"] == b1["id"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_phase3_buckets_and_pending_review(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "p3.db"))
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+
+    try:
+        res = client.post(
+            "/expenses",
+            json={
+                "merchant": "Mixed Store",
+                "date": "2026-12-10",
+                "time": "23:10",
+                "items": [
+                    {"name": "Milk", "amount": 68},
+                    {"name": "Chocolate Brownie", "amount": 149},
+                    {"name": "Netflix Plan", "amount": 649},
+                ],
+            },
+        )
+        assert res.status_code == 200
+        by_name = {i["name"]: i for i in res.json()["items"]}
+        assert by_name["Milk"]["bucket"] == "Essential"
+        assert by_name["Milk"]["review_status"] == "none"
+        assert by_name["Chocolate Brownie"]["bucket"] == "Impulsive"
+        assert by_name["Chocolate Brownie"]["review_status"] == "pending_review"
+        assert by_name["Netflix Plan"]["bucket"] == "Luxury"
+        assert by_name["Netflix Plan"]["review_status"] == "pending_review"
     finally:
         app.dependency_overrides.clear()

@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from auth import get_current_user, get_supabase_config, supabase_login, supabase_signup
 from checks import (
+    BUCKET_RULES,
     build_searchable_name,
     classify_reason_and_propose_rule,
     compare_month_with_baseline,
@@ -206,6 +207,7 @@ async def public_config() -> dict[str, Any]:
         "supabase_anon_key": supa["supabase_anon_key"],
         "supabase_configured": bool(supa["supabase_url"] and supa["supabase_anon_key"]),
         "sarvam_configured": bool(os.getenv("SARVAM_API_KEY", "").strip()),
+        "bucket_rules": BUCKET_RULES,
     }
 
 
