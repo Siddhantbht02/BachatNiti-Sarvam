@@ -741,8 +741,14 @@
 
     <!-- Main App (visible when signed in) -->
     <main id="app-shell" class="hidden">
-      <!-- HOME VIEW (Monthly Stats + Bill Audit + Review Queue) -->
+      <!-- HOME VIEW (Weekly Fact + Monthly Stats + Bill Audit) -->
       <div id="home-view" style="display: grid; gap: 16px;">
+        <!-- Weekly Impulsive Fact -->
+        <section id="weekly-fact-card" class="card hidden" style="border-color: rgba(200, 48, 58, 0.45); padding: 14px 18px;">
+          <div style="font-size: 0.75rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 4px;">This Week's Fact</div>
+          <div id="weekly-fact-text" style="font-size: 0.96rem; font-weight: 500; color: var(--text);"></div>
+        </section>
+
         <!-- Monthly Stats -->
         <section id="monthly-stats-card" class="card">
           <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
@@ -1662,15 +1668,21 @@
       const patterns = data.patterns || [];
       const insights = data.insights || {};
 
-      if (!patterns.length && !byHour.length && !insights.weekly_fact) {
+      const factCard = document.getElementById("weekly-fact-card");
+      const factText = document.getElementById("weekly-fact-text");
+      if (insights.weekly_fact) {
+        factText.textContent = insights.weekly_fact;
+        factCard.classList.remove("hidden");
+      } else {
+        factCard.classList.add("hidden");
+      }
+
+      if (!patterns.length && !byHour.length && !insights.advice?.length) {
         box.innerHTML = `<div class="muted">No learned patterns yet.</div>`;
         return;
       }
 
       let html = "";
-      if (insights.weekly_fact) {
-        html += `<div class="audit-item" style="padding-top:0; border-top:none;"><strong>Weekly Fact:</strong> <span class="muted">${escHtml(insights.weekly_fact)}</span></div>`;
-      }
       if (insights.advice && insights.advice.length) {
         html += insights.advice.map(tip =>
           `<div class="audit-item"><strong>Advice:</strong> <span class="muted">${escHtml(tip)}</span></div>`
