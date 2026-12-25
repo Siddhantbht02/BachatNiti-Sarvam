@@ -202,7 +202,7 @@
 
     .hero-title {
       margin: 0 0 20px;
-      font-size: clamp(56px, 5.14vw, 74px);
+      font-size: clamp(42px, 5.14vw, 74px);
       font-weight: 500;
       line-height: 1.04;
       letter-spacing: -0.025em;
@@ -276,9 +276,14 @@
       color: var(--muted);
       background: var(--bg);
       border: 1px solid var(--hairline);
-      padding: 4px 14px;
-      min-width: 210px;
+      padding: 4px 12px;
+      min-width: 0;
+      flex: 1;
+      max-width: 240px;
       text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .browser-body {
@@ -740,12 +745,17 @@
     }
 
     @media (max-width: 680px) {
-      .band { padding-top: 85px; padding-bottom: 64px; }
-      .band-hero { padding-top: 64px; padding-bottom: 64px; }
-      .header-bar { flex-wrap: wrap; gap: 12px; }
-      .nav-links { order: 3; width: 100%; justify-content: space-between; gap: 14px; font-size: 0.875rem; padding-top: 8px; border-top: 1px solid var(--hairline); }
-      .browser-body { padding: 16px; }
-      .hero-stats { justify-content: flex-start; gap: 20px; }
+      .band { padding-top: 72px; padding-bottom: 56px; }
+      .band-hero { padding-top: 56px; padding-bottom: 56px; }
+      .header-bar { flex-wrap: wrap; gap: 12px; padding: 12px 14px; }
+      .header-actions { width: 100%; }
+      .header-actions .btn { flex: 1; min-height: 46px; }
+      .nav-links { order: 3; width: 100%; justify-content: space-between; gap: 12px; font-size: 0.875rem; padding-top: 10px; border-top: 1px solid var(--hairline); }
+      .hero-actions { flex-direction: column; }
+      .hero-actions .btn { width: 100%; min-height: 48px; }
+      .browser-chrome > span { display: none; }
+      .browser-body { padding: 14px; }
+      .hero-stats { justify-content: flex-start; gap: 18px; }
       .footer-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
   </style>

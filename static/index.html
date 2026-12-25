@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>BachatNiti — Audit, Rule, Next Bill</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -44,7 +44,7 @@
       font-family: "Host Grotesk", system-ui, -apple-system, sans-serif;
       background: var(--bg);
       color: var(--text);
-      padding: 24px 16px 56px;
+      padding: max(16px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(48px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
       line-height: 1.55;
       -webkit-font-smoothing: antialiased;
       position: relative;
@@ -209,13 +209,13 @@
 
     input, select, textarea {
       width: 100%;
-      min-height: 42px;
-      padding: 9px 12px;
+      min-height: 46px;
+      padding: 10px 12px;
       border-radius: var(--radius-sm);
       border: 1px solid var(--border);
       background: var(--bg);
       color: var(--text);
-      font-size: 0.92rem;
+      font-size: 1rem;
       font-family: inherit;
       caret-color: var(--accent);
       transition: border-color 0.15s ease, box-shadow 0.15s ease;
@@ -382,14 +382,25 @@
       color: var(--muted);
     }
 
-    @media (max-width: 600px) {
-      body { padding: 12px 10px 32px; }
-      .card { padding: 16px; }
-      .ledger-strip { grid-template-columns: 1fr; gap: 10px; }
+    @media (max-width: 640px) {
+      .container { gap: 14px; }
+      .card { padding: 16px 14px; }
+      .header-card { padding: 14px; }
+      .header-card > .row { flex-wrap: wrap !important; gap: 10px; }
+      .ledger-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+      .ledger-val { font-size: 1.08rem; }
+      .ledger-lbl { font-size: 0.72rem; }
+      .grid-form { grid-template-columns: 1fr; }
       .item-row { grid-template-columns: 1fr 1fr; }
       .item-row .it-name { grid-column: 1 / -1; }
+      .row > button, .row > a.btn { flex: 1 1 auto; min-height: 46px; }
       .save-name-group { width: 100%; }
-      .save-name-group input { max-width: none !important; flex: 1; }
+      .save-name-group input { max-width: none !important; flex: 1 1 160px; }
+    }
+
+    @media (max-width: 380px) {
+      .ledger-strip { grid-template-columns: 1fr; gap: 8px; }
+      .ledger-val { font-size: 1.25rem; }
     }
   </style>
 </head>
