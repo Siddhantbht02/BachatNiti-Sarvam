@@ -815,6 +815,81 @@ def test_ask_recap_multi_should_i_buy_budgets_alerts_and_statement(tmp_path, mon
         app.dependency_overrides.clear()
 
 
+def test_followup_keyterms_udhaar_goals_upcoming_and_pdf_report(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "next_gains.db"))
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+    try:
+        from datetime import datetime, timedelta, timezone
+
+        today = datetime.now(timezone.utc).date()
+        ym_curr = today.strftime("%Y-%m")
+        ym_prev = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+
+        # Seed chai in current & previous month, plus a subscription due in ~3 days
+        client.post("/expenses", json={"merchant": "Chai Tapri", "date": f"{ym_curr}-05", "items": [{"name": "Chai", "amount": 40}]})
+        client.post("/expenses", json={"merchant": "Chai Tapri", "date": f"{ym_prev}-05", "items": [{"name": "Chai", "amount": 90}]})
+        d_prev_sub = (today - timedelta(days=54)).isoformat()
+        d_last_sub = (today - timedelta(days=27)).isoformat()
+        client.post("/expenses", json={"merchant": "Spotify", "date": d_prev_sub, "items": [{"name": "Spotify Duo", "amount": 149}]})
+        client.post("/expenses", json={"merchant": "Spotify", "date": d_last_sub, "items": [{"name": "Spotify Duo", "amount": 149}]})
+
+        # 1. Follow-up question preserves item_query and shifts month back
+        q1 = client.post("/api/smart-input", json={"text": "Is mahine chai pe kitna gaya?"}).json()
+        assert q1["stats"]["total_amount"] == 40.0
+        q2 = client.post(
+            "/api/smart-input",
+            json={"text": "aur pichhle mahine?", "previous_filter": q1["filter"]},
+        ).json()
+        assert q2["intent"] == "query"
+        assert q2["filter"]["item_query"] == "chai"
+        assert q2["stats"]["total_amount"] == 90.0
+
+        # 2. Keyterms include user's merchants and items
+        kt = client.get("/api/sarvam/keyterms").json()["keyterms"]
+        assert "Chai Tapri" in kt
+        assert "Spotify" in kt
+
+        # 3. Udhaar & Split tracking + reminder + settle
+        u1 = client.post("/api/smart-input", json={"text": "Rahul ko 500 diye"}).json()
+        assert u1["intent"] == "udhaar"
+        assert u1["udhaar"]["person_name"] == "Rahul"
+        assert u1["udhaar"]["amount"] == 500.0
+
+        u2 = client.post("/api/smart-input", json={"text": "dinner 1200, split with 3"}).json()
+        assert u2["intent"] == "udhaar"
+        assert u2["udhaar"]["amount"] == 800.0
+
+        uid1 = u1["udhaar"]["id"]
+        rem = client.post(f"/api/udhaar/{uid1}/reminder").json()
+        assert "Rahul" in rem["reminder"]
+        assert client.post(f"/api/udhaar/{uid1}/settle").status_code == 200
+        assert len(client.get("/api/udhaar").json()["entries"]) == 2
+
+        # 4. Savings goal + Should I buy setback
+        g_res = client.post("/api/smart-input", json={"text": "Save ₹15,000 for a phone by April"}).json()
+        assert g_res["intent"] == "goal"
+        gid = g_res["goal"]["id"]
+        assert client.post(f"/api/goals/{gid}/contribute", json={"amount": 3000}).json()["pct_saved"] == 20.0
+
+        buy_goal = client.post("/api/should-i-buy", json={"item": "Smartwatch", "price": 3000}).json()
+        assert "Phone" in buy_goal["message"]
+        assert "20.0%" in buy_goal["message"]
+
+        # 5. Upcoming bill reminder before next Spotify charge
+        alerts = client.get("/api/alerts/subscriptions").json()
+        assert any(u["merchant"] == "Spotify" for u in alerts["upcoming_bills"])
+
+        # 6. Month-end PDF report
+        pdf_resp = client.get(f"/api/reports/monthly.pdf?month={ym_curr}")
+        assert pdf_resp.status_code == 200
+        assert pdf_resp.headers["content-type"] == "application/pdf"
+        assert pdf_resp.content.startswith(b"%PDF-1.4")
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_bill_list_get_and_patch_items(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "patch.db"))
     monkeypatch.delenv("SARVAM_API_KEY", raising=False)
@@ -1323,5 +1398,80 @@ def test_ask_recap_multi_should_i_buy_budgets_alerts_and_statement(tmp_path, mon
         assert s_entry.status_code == 200
         assert s_entry.json()["intent"] == "entry"
         assert s_entry.json()["bill"]["computed_total"] == 120.0
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_followup_keyterms_udhaar_goals_upcoming_and_pdf_report(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "next_gains.db"))
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+    try:
+        from datetime import datetime, timedelta, timezone
+
+        today = datetime.now(timezone.utc).date()
+        ym_curr = today.strftime("%Y-%m")
+        ym_prev = (today.replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+
+        # Seed chai in current & previous month, plus a subscription due in ~3 days
+        client.post("/expenses", json={"merchant": "Chai Tapri", "date": f"{ym_curr}-05", "items": [{"name": "Chai", "amount": 40}]})
+        client.post("/expenses", json={"merchant": "Chai Tapri", "date": f"{ym_prev}-05", "items": [{"name": "Chai", "amount": 90}]})
+        d_prev_sub = (today - timedelta(days=54)).isoformat()
+        d_last_sub = (today - timedelta(days=27)).isoformat()
+        client.post("/expenses", json={"merchant": "Spotify", "date": d_prev_sub, "items": [{"name": "Spotify Duo", "amount": 149}]})
+        client.post("/expenses", json={"merchant": "Spotify", "date": d_last_sub, "items": [{"name": "Spotify Duo", "amount": 149}]})
+
+        # 1. Follow-up question preserves item_query and shifts month back
+        q1 = client.post("/api/smart-input", json={"text": "Is mahine chai pe kitna gaya?"}).json()
+        assert q1["stats"]["total_amount"] == 40.0
+        q2 = client.post(
+            "/api/smart-input",
+            json={"text": "aur pichhle mahine?", "previous_filter": q1["filter"]},
+        ).json()
+        assert q2["intent"] == "query"
+        assert q2["filter"]["item_query"] == "chai"
+        assert q2["stats"]["total_amount"] == 90.0
+
+        # 2. Keyterms include user's merchants and items
+        kt = client.get("/api/sarvam/keyterms").json()["keyterms"]
+        assert "Chai Tapri" in kt
+        assert "Spotify" in kt
+
+        # 3. Udhaar & Split tracking + reminder + settle
+        u1 = client.post("/api/smart-input", json={"text": "Rahul ko 500 diye"}).json()
+        assert u1["intent"] == "udhaar"
+        assert u1["udhaar"]["person_name"] == "Rahul"
+        assert u1["udhaar"]["amount"] == 500.0
+
+        u2 = client.post("/api/smart-input", json={"text": "dinner 1200, split with 3"}).json()
+        assert u2["intent"] == "udhaar"
+        assert u2["udhaar"]["amount"] == 800.0
+
+        uid1 = u1["udhaar"]["id"]
+        rem = client.post(f"/api/udhaar/{uid1}/reminder").json()
+        assert "Rahul" in rem["reminder"]
+        assert client.post(f"/api/udhaar/{uid1}/settle").status_code == 200
+        assert len(client.get("/api/udhaar").json()["entries"]) == 2
+
+        # 4. Savings goal + Should I buy setback
+        g_res = client.post("/api/smart-input", json={"text": "Save ₹15,000 for a phone by April"}).json()
+        assert g_res["intent"] == "goal"
+        gid = g_res["goal"]["id"]
+        assert client.post(f"/api/goals/{gid}/contribute", json={"amount": 3000}).json()["pct_saved"] == 20.0
+
+        buy_goal = client.post("/api/should-i-buy", json={"item": "Smartwatch", "price": 3000}).json()
+        assert "Phone" in buy_goal["message"]
+        assert "20.0%" in buy_goal["message"]
+
+        # 5. Upcoming bill reminder before next Spotify charge
+        alerts = client.get("/api/alerts/subscriptions").json()
+        assert any(u["merchant"] == "Spotify" for u in alerts["upcoming_bills"])
+
+        # 6. Month-end PDF report
+        pdf_resp = client.get(f"/api/reports/monthly.pdf?month={ym_curr}")
+        assert pdf_resp.status_code == 200
+        assert pdf_resp.headers["content-type"] == "application/pdf"
+        assert pdf_resp.content.startswith(b"%PDF-1.4")
     finally:
         app.dependency_overrides.clear()

@@ -959,6 +959,15 @@
           <div id="bills-page-status" class="status-line" style="margin-bottom: 8px;"></div>
           <div id="all-bills-list" class="muted">No bills saved yet.</div>
         </section>
+
+        <section class="card" id="udhaar-card">
+          <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+            <h2 style="margin: 0;">Udhaar &amp; Split Tracking</h2>
+            <span class="badge" id="udhaar-count-badge">0 open</span>
+          </div>
+          <div id="udhaar-reminder-box" class="status-line" style="margin-bottom: 8px; color: var(--ok);"></div>
+          <div id="udhaar-list" class="muted">No Udhaar or split entries yet. Say or type e.g. "Rahul ko 500 diye" or "dinner 1200, split with 3".</div>
+        </section>
       </div>
 
       <!-- ACCOUNT VIEW (Profile, Your Ledger Summary, Schedule, Patterns, Merge, Sign Out) -->
@@ -1006,7 +1015,8 @@
         <section class="card">
           <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
             <h2 style="margin: 0;">Your Ledger Summary</h2>
-            <div class="row">
+            <div class="row" style="gap: 8px;">
+              <button class="secondary" onclick="downloadMonthlyReportPDF(this)">Month-End PDF</button>
               <button class="secondary" onclick="seedSampleData(this)">Load Sample Data</button>
             </div>
           </div>
@@ -1040,6 +1050,17 @@
           </form>
           <div id="budgets-nudges" class="status-line" style="margin-bottom: 8px; color: var(--warn);"></div>
           <div id="budgets-list" class="muted">No category budgets set yet.</div>
+        </section>
+
+        <section class="card" id="account-goals-card">
+          <h2 style="margin: 0 0 12px;">Savings Goals</h2>
+          <form onsubmit="event.preventDefault(); saveGoalUI(document.getElementById('goal-save-btn'));" class="row" style="gap: 8px; margin-bottom: 10px;">
+            <input id="goal-title" placeholder="Goal (e.g. Phone)" style="flex: 2; min-width: 110px;" />
+            <input id="goal-target" type="number" step="1" placeholder="Target ₹" style="flex: 1; min-width: 90px;" />
+            <input id="goal-date" placeholder="By (e.g. April)" style="flex: 1; min-width: 90px;" />
+            <button id="goal-save-btn" type="submit">Add Goal</button>
+          </form>
+          <div id="goals-list" class="muted">No savings goals yet.</div>
         </section>
 
         <section class="card" style="margin-top: 24px; border-color: rgba(200, 48, 58, 0.4);">
@@ -1374,6 +1395,130 @@
       });
     }
 
+    async function loadUdhaarUI() {
+      const listEl = document.getElementById("udhaar-list");
+      const badge = document.getElementById("udhaar-count-badge");
+      if (!listEl) return;
+      const res = await fetch("/api/udhaar", { headers: authHeaders(false) });
+      if (!res.ok) return;
+      const data = await res.json();
+      const entries = data.entries || [];
+      const openCount = entries.filter(e => e.status === "open").length;
+      if (badge) badge.textContent = `${openCount} open`;
+      if (!entries.length) {
+        listEl.innerHTML = `<div class="muted">No Udhaar or split entries yet. Say or type e.g. "Rahul ko 500 diye" or "dinner 1200, split with 3".</div>`;
+        return;
+      }
+      listEl.innerHTML = entries.map(e => `
+        <div class="audit-item" style="padding: 8px 10px;">
+          <div class="row" style="justify-content: space-between; align-items: center;">
+            <div>
+              <strong>${escHtml(e.person_name)}</strong>
+              <span class="badge ${e.status === "settled" ? "ok" : "warn"}" style="margin-left:6px;">${e.direction === "owed" ? "You owe" : "Owes you"} · ${escHtml(e.status)}</span>
+              <div class="muted" style="font-size:0.78rem;">${escHtml(e.note || "")}</div>
+            </div>
+            <div class="row" style="gap:6px; align-items:center;">
+              <strong style="font-variant-numeric:tabular-nums;">₹${e.amount}</strong>
+              ${e.status === "open" ? `<button type="button" class="secondary" style="padding:4px 8px; min-height:28px; font-size:0.75rem;" onclick="draftUdhaarReminderUI(${e.id}, this)">Remind</button><button type="button" style="padding:4px 8px; min-height:28px; font-size:0.75rem;" onclick="settleUdhaarUI(${e.id}, this)">Settle</button>` : ""}
+            </div>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function draftUdhaarReminderUI(id, btn) {
+      await withBusy(btn, async () => {
+        const lang = (document.getElementById("prof-lang") && document.getElementById("prof-lang").value) || "en-IN";
+        const res = await fetch(`/api/udhaar/${id}/reminder?language_code=${encodeURIComponent(lang)}`, {
+          method: "POST",
+          headers: authHeaders(false),
+        });
+        const data = await res.json();
+        document.getElementById("udhaar-reminder-box").textContent = data.reminder || "";
+        if (navigator.clipboard && data.reminder) navigator.clipboard.writeText(data.reminder).catch(() => {});
+      });
+    }
+
+    async function settleUdhaarUI(id, btn) {
+      await withBusy(btn, async () => {
+        await fetch(`/api/udhaar/${id}/settle`, { method: "POST", headers: authHeaders(false) });
+        await loadUdhaarUI();
+      });
+    }
+
+    async function loadGoalsUI() {
+      const listEl = document.getElementById("goals-list");
+      if (!listEl) return;
+      const res = await fetch("/api/goals", { headers: authHeaders(false) });
+      if (!res.ok) return;
+      const data = await res.json();
+      const goals = data.goals || [];
+      if (!goals.length) {
+        listEl.innerHTML = `<div class="muted">No savings goals yet.</div>`;
+        return;
+      }
+      listEl.innerHTML = goals.map(g => `
+        <div class="audit-item" style="padding: 8px 10px;">
+          <div class="row" style="justify-content: space-between; align-items: center;">
+            <div>
+              <strong>${escHtml(g.title)}</strong>${g.target_date ? ` <span class="muted">by ${escHtml(g.target_date)}</span>` : ""}
+              <div class="muted" style="font-size:0.78rem;">₹${g.saved_amount} / ₹${g.target_amount} (${g.pct_saved}%) · ₹${g.remaining} left</div>
+            </div>
+            <button type="button" class="secondary" style="padding:4px 8px; min-height:28px; font-size:0.75rem;" onclick="contributeGoalUI(${g.id}, 500, this)">+₹500</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function saveGoalUI(btn) {
+      const title = document.getElementById("goal-title").value.trim();
+      const target = Number(document.getElementById("goal-target").value || 0);
+      const tdate = document.getElementById("goal-date").value.trim();
+      if (!title || target <= 0) return;
+      await withBusy(btn, async () => {
+        await fetch("/api/goals", {
+          method: "POST",
+          headers: authHeaders(true),
+          body: JSON.stringify({ title, target_amount: target, target_date: tdate }),
+        });
+        document.getElementById("goal-title").value = "";
+        document.getElementById("goal-target").value = "";
+        document.getElementById("goal-date").value = "";
+        await loadGoalsUI();
+      });
+    }
+
+    async function contributeGoalUI(goalId, amount, btn) {
+      await withBusy(btn, async () => {
+        await fetch(`/api/goals/${goalId}/contribute`, {
+          method: "POST",
+          headers: authHeaders(true),
+          body: JSON.stringify({ amount }),
+        });
+        await loadGoalsUI();
+      });
+    }
+
+    async function downloadMonthlyReportPDF(btn) {
+      await withBusy(btn, async () => {
+        const currentMonth = new Date().toISOString().slice(0, 7);
+        const lang = (document.getElementById("prof-lang") && document.getElementById("prof-lang").value) || "en-IN";
+        const res = await fetch(`/api/reports/monthly.pdf?month=${encodeURIComponent(currentMonth)}&language_code=${encodeURIComponent(lang)}`, {
+          headers: authHeaders(false),
+        });
+        if (!res.ok) return;
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `BachatNiti_Report_${currentMonth}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      });
+    }
+
     syncAuthUI();
     };
 
@@ -1418,6 +1563,7 @@
       document.getElementById("account-btn").style.borderColor = view === "account" ? "var(--text)" : "";
       if (view === "bills") {
         loadAllBillsPage();
+        loadUdhaarUI();
       }
       if (view === "reviews") {
         loadPendingReviews();
@@ -1425,6 +1571,7 @@
       }
       if (view === "account") {
         loadBudgetsUI();
+        loadGoalsUI();
       }
     }
 
@@ -2185,9 +2332,29 @@
         } catch (_) {}
 
         const chunks = [];
+        let liveRec = null;
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (SR) {
+          try {
+            liveRec = new SR();
+            liveRec.continuous = true;
+            liveRec.interimResults = true;
+            liveRec.onresult = (ev) => {
+              let liveText = "";
+              for (let i = 0; i < ev.results.length; i++) {
+                liveText += ev.results[i][0].transcript;
+              }
+              if (liveText.trim()) {
+                document.getElementById("voice-transcript").value = liveText.trim();
+              }
+            };
+            liveRec.start();
+          } catch (_) { liveRec = null; }
+        }
         activeRecorder = new MediaRecorder(activeStream);
         activeRecorder.ondataavailable = e => chunks.push(e.data);
         activeRecorder.onstop = async () => {
+          if (liveRec) { try { liveRec.stop(); } catch (_) {} }
           wave.classList.add("paused");
           if (activeStream) {
             activeStream.getTracks().forEach(t => t.stop());
@@ -2230,6 +2397,8 @@
       }
     }
 
+    let lastQueryFilter = null;
+
     async function saveVoiceSheetExpense(btn, speakReply = true) {
       const raw = document.getElementById("voice-transcript").value.trim();
       const st = document.getElementById("voice-status");
@@ -2249,6 +2418,7 @@
             speak: speakReply,
             date: now.toISOString().slice(0, 10),
             time: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
+            previous_filter: lastQueryFilter,
           }),
         });
         const data = await res.json();
@@ -2256,9 +2426,14 @@
           st.textContent = data.detail || "Could not process request.";
           return;
         }
-        if (data.intent === "query" || data.intent === "should_i_buy" || data.intent === "recap") {
+        if (data.intent === "query" && data.filter) {
+          lastQueryFilter = data.filter;
+        }
+        if (data.intent === "query" || data.intent === "should_i_buy" || data.intent === "recap" || data.intent === "udhaar" || data.intent === "goal") {
           title.textContent = "Answer";
           st.textContent = data.answer || data.message || "";
+          if (data.intent === "udhaar") loadUdhaarUI();
+          if (data.intent === "goal") loadGoalsUI();
           if (data.audio_base64) {
             const vp = document.getElementById("voice-tts-player");
             vp.src = `data:audio/${data.audio_codec || "mp3"};base64,${data.audio_base64}`;
@@ -2743,6 +2918,7 @@
             date: now.toISOString().slice(0, 10),
             time: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
             compare_with_bill_id: cmpVal ? Number(cmpVal) : null,
+            previous_filter: lastQueryFilter,
           }),
         });
         const data = await res.json();
@@ -2750,8 +2926,13 @@
           replyEl.textContent = data.detail || "Could not process request.";
           return;
         }
-        if (data.intent === "query" || data.intent === "should_i_buy" || data.intent === "recap") {
+        if (data.intent === "query" && data.filter) {
+          lastQueryFilter = data.filter;
+        }
+        if (data.intent === "query" || data.intent === "should_i_buy" || data.intent === "recap" || data.intent === "udhaar" || data.intent === "goal") {
           replyEl.textContent = data.answer || data.message || "";
+          if (data.intent === "udhaar") loadUdhaarUI();
+          if (data.intent === "goal") loadGoalsUI();
           if (data.audio_base64) playAudioBase64(data.audio_base64, data.audio_codec);
           return;
         }
@@ -3018,6 +3199,130 @@
       (data.translations || []).forEach((tr, idx) => {
         const el = document.getElementById(ids[idx]);
         if (el && tr) el.textContent = tr;
+      });
+    }
+
+    async function loadUdhaarUI() {
+      const listEl = document.getElementById("udhaar-list");
+      const badge = document.getElementById("udhaar-count-badge");
+      if (!listEl) return;
+      const res = await fetch("/api/udhaar", { headers: authHeaders(false) });
+      if (!res.ok) return;
+      const data = await res.json();
+      const entries = data.entries || [];
+      const openCount = entries.filter(e => e.status === "open").length;
+      if (badge) badge.textContent = `${openCount} open`;
+      if (!entries.length) {
+        listEl.innerHTML = `<div class="muted">No Udhaar or split entries yet. Say or type e.g. "Rahul ko 500 diye" or "dinner 1200, split with 3".</div>`;
+        return;
+      }
+      listEl.innerHTML = entries.map(e => `
+        <div class="audit-item" style="padding: 8px 10px;">
+          <div class="row" style="justify-content: space-between; align-items: center;">
+            <div>
+              <strong>${escHtml(e.person_name)}</strong>
+              <span class="badge ${e.status === "settled" ? "ok" : "warn"}" style="margin-left:6px;">${e.direction === "owed" ? "You owe" : "Owes you"} · ${escHtml(e.status)}</span>
+              <div class="muted" style="font-size:0.78rem;">${escHtml(e.note || "")}</div>
+            </div>
+            <div class="row" style="gap:6px; align-items:center;">
+              <strong style="font-variant-numeric:tabular-nums;">₹${e.amount}</strong>
+              ${e.status === "open" ? `<button type="button" class="secondary" style="padding:4px 8px; min-height:28px; font-size:0.75rem;" onclick="draftUdhaarReminderUI(${e.id}, this)">Remind</button><button type="button" style="padding:4px 8px; min-height:28px; font-size:0.75rem;" onclick="settleUdhaarUI(${e.id}, this)">Settle</button>` : ""}
+            </div>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function draftUdhaarReminderUI(id, btn) {
+      await withBusy(btn, async () => {
+        const lang = (document.getElementById("prof-lang") && document.getElementById("prof-lang").value) || "en-IN";
+        const res = await fetch(`/api/udhaar/${id}/reminder?language_code=${encodeURIComponent(lang)}`, {
+          method: "POST",
+          headers: authHeaders(false),
+        });
+        const data = await res.json();
+        document.getElementById("udhaar-reminder-box").textContent = data.reminder || "";
+        if (navigator.clipboard && data.reminder) navigator.clipboard.writeText(data.reminder).catch(() => {});
+      });
+    }
+
+    async function settleUdhaarUI(id, btn) {
+      await withBusy(btn, async () => {
+        await fetch(`/api/udhaar/${id}/settle`, { method: "POST", headers: authHeaders(false) });
+        await loadUdhaarUI();
+      });
+    }
+
+    async function loadGoalsUI() {
+      const listEl = document.getElementById("goals-list");
+      if (!listEl) return;
+      const res = await fetch("/api/goals", { headers: authHeaders(false) });
+      if (!res.ok) return;
+      const data = await res.json();
+      const goals = data.goals || [];
+      if (!goals.length) {
+        listEl.innerHTML = `<div class="muted">No savings goals yet.</div>`;
+        return;
+      }
+      listEl.innerHTML = goals.map(g => `
+        <div class="audit-item" style="padding: 8px 10px;">
+          <div class="row" style="justify-content: space-between; align-items: center;">
+            <div>
+              <strong>${escHtml(g.title)}</strong>${g.target_date ? ` <span class="muted">by ${escHtml(g.target_date)}</span>` : ""}
+              <div class="muted" style="font-size:0.78rem;">₹${g.saved_amount} / ₹${g.target_amount} (${g.pct_saved}%) · ₹${g.remaining} left</div>
+            </div>
+            <button type="button" class="secondary" style="padding:4px 8px; min-height:28px; font-size:0.75rem;" onclick="contributeGoalUI(${g.id}, 500, this)">+₹500</button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function saveGoalUI(btn) {
+      const title = document.getElementById("goal-title").value.trim();
+      const target = Number(document.getElementById("goal-target").value || 0);
+      const tdate = document.getElementById("goal-date").value.trim();
+      if (!title || target <= 0) return;
+      await withBusy(btn, async () => {
+        await fetch("/api/goals", {
+          method: "POST",
+          headers: authHeaders(true),
+          body: JSON.stringify({ title, target_amount: target, target_date: tdate }),
+        });
+        document.getElementById("goal-title").value = "";
+        document.getElementById("goal-target").value = "";
+        document.getElementById("goal-date").value = "";
+        await loadGoalsUI();
+      });
+    }
+
+    async function contributeGoalUI(goalId, amount, btn) {
+      await withBusy(btn, async () => {
+        await fetch(`/api/goals/${goalId}/contribute`, {
+          method: "POST",
+          headers: authHeaders(true),
+          body: JSON.stringify({ amount }),
+        });
+        await loadGoalsUI();
+      });
+    }
+
+    async function downloadMonthlyReportPDF(btn) {
+      await withBusy(btn, async () => {
+        const currentMonth = new Date().toISOString().slice(0, 7);
+        const lang = (document.getElementById("prof-lang") && document.getElementById("prof-lang").value) || "en-IN";
+        const res = await fetch(`/api/reports/monthly.pdf?month=${encodeURIComponent(currentMonth)}&language_code=${encodeURIComponent(lang)}`, {
+          headers: authHeaders(false),
+        });
+        if (!res.ok) return;
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `BachatNiti_Report_${currentMonth}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
       });
     }
 

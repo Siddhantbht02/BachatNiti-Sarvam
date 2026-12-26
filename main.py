@@ -12,8 +12,8 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -31,12 +31,16 @@ from checks import (
     pick_items_to_ask,
 )
 from db import (
+    contribute_savings_goal,
     create_baseline,
     create_bill,
     create_rule,
+    create_savings_goal,
+    create_udhaar,
     delete_bills,
     delete_budget,
     delete_learned_patterns,
+    delete_savings_goal,
     delete_user_data,
     detect_subscriptions_and_price_rises,
     find_duplicate_bill,
@@ -51,6 +55,7 @@ from db import (
     get_purchase_time_distribution,
     get_spending_insights,
     get_summary,
+    get_user_keyterms,
     get_user_preferences,
     init_db,
     list_baselines,
@@ -58,12 +63,15 @@ from db import (
     list_budgets_with_usage,
     list_learned_patterns,
     list_named_bills,
+    list_savings_goals,
+    list_udhaar,
     merge_bills,
     query_expenses_by_filter,
     record_learned_pattern,
     replace_rule_checks_for_bill,
     save_bill_name,
     save_verdict,
+    settle_udhaar,
     unmerge_bill,
     update_bill_items_and_totals,
     update_item_review_status,
@@ -741,6 +749,11 @@ async def review_item_action(
     return {"item_id": item_id, "review_status": next_status}
 
 
+@app.get("/api/sarvam/keyterms")
+async def sarvam_keyterms(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return {"keyterms": get_user_keyterms(str(user["id"]))}
+
+
 @app.post("/api/sarvam/transcribe")
 async def sarvam_transcribe(
     file: UploadFile = File(...),
@@ -750,11 +763,13 @@ async def sarvam_transcribe(
     audio_bytes = await file.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Uploaded audio is empty.")
+    keyterms = get_user_keyterms(str(_user["id"]))
     return await transcribe_audio(
         audio_bytes=audio_bytes,
         filename=file.filename or "voice.webm",
         content_type=file.content_type or "audio/webm",
         language_code=language_code,
+        keyterms=keyterms,
     )
 
 
@@ -1342,6 +1357,7 @@ class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=500)
     speak: bool = False
     language_code: str | None = None
+    previous_filter: dict[str, Any] | None = None
 
 
 class TTSRequest(BaseModel):
@@ -1411,12 +1427,30 @@ def _extract_json_block(raw: str) -> Any:
         return None
 
 
-def _heuristic_question_filter(question: str) -> dict[str, Any]:
+def _prev_month_str(ym: str) -> str:
+    try:
+        dt = datetime.strptime(ym + "-01", "%Y-%m-%d")
+        prev = dt.replace(day=1) - timedelta(days=1)
+        return prev.strftime("%Y-%m")
+    except ValueError:
+        return ym
+
+
+def _heuristic_question_filter(question: str, previous_filter: dict[str, Any] | None = None) -> dict[str, Any]:
     import re
 
     low = question.lower()
     now_ym = datetime.now(timezone.utc).strftime("%Y-%m")
-    month = now_ym if any(k in low for k in ("this month", "is mahine", "mahine", "month")) else None
+    is_prev_month = any(k in low for k in ("last month", "previous month", "pichhle mahine", "pichle mahine"))
+    if previous_filter and is_prev_month:
+        base_ym = previous_filter.get("month") or now_ym
+        return {
+            **previous_filter,
+            "month": _prev_month_str(base_ym),
+            "days": None,
+        }
+
+    month = _prev_month_str(now_ym) if is_prev_month else (now_ym if any(k in low for k in ("this month", "is mahine", "mahine", "month")) else None)
     days = 7 if any(k in low for k in ("this week", "is hafte", "hafta", "week", "7 days")) else None
     bucket = None
     for b in ("Impulsive", "Luxury", "Essential"):
@@ -1437,10 +1471,17 @@ def _heuristic_question_filter(question: str) -> dict[str, Any]:
         m = re.search(r"\b(?:on|pe|par|for)\s+([a-zA-Z]+)\b", low)
         if m and m.group(1) not in {"this", "month", "week", "mahine", "it"}:
             item_query = m.group(1)
+    if previous_filter and not category and not item_query and not bucket:
+        category = previous_filter.get("category")
+        item_query = previous_filter.get("item_query")
+        merchant = previous_filter.get("merchant")
+        bucket = previous_filter.get("bucket")
+    else:
+        merchant = None
     return {
         "category": category,
         "item_query": item_query,
-        "merchant": None,
+        "merchant": merchant,
         "month": month,
         "bucket": bucket,
         "days": days,
@@ -1452,20 +1493,21 @@ async def ask_bachatniti(
     body: AskRequest,
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Ask BachatNiti: Sarvam 105B converts question to filter, DB does exact math, 105B words reply."""
+    """Ask BachatNiti: Sarvam 105B converts question to filter (supporting follow-ups), DB does exact math."""
     user_id = str(user["id"])
     lang = await _detect_reply_language(body.question, user_id, body.language_code)
-    filt = _heuristic_question_filter(body.question)
+    filt = _heuristic_question_filter(body.question, body.previous_filter)
     used_model = "heuristic"
 
     if os.getenv("SARVAM_API_KEY", "").strip():
         try:
             now_ym = datetime.now(timezone.utc).strftime("%Y-%m")
+            prev_ctx = f" Previous filter: {json.dumps(body.previous_filter)}. If this is a follow-up (e.g. 'and last month?'), keep unchanged fields and only update what changed." if body.previous_filter else ""
             sys_prompt = (
                 "Convert the user's expense question into a JSON filter with keys: "
                 "category (string or null), item_query (string or null), merchant (string or null), "
                 f"month (YYYY-MM or null, current month is {now_ym}), bucket (Essential|Luxury|Impulsive or null), "
-                "days (integer or null). Return ONLY valid JSON."
+                f"days (integer or null).{prev_ctx} Return ONLY valid JSON."
             )
             raw = await chat_completion(
                 [{"role": "system", "content": sys_prompt}, {"role": "user", "content": body.question}],
@@ -1692,7 +1734,14 @@ async def should_i_buy(
             pass
 
     lang = await _detect_reply_language(body.item, user_id, body.language_code)
-    message = f"{verdict}: {reason}"
+    goals = list_savings_goals(user_id)
+    goal_note = ""
+    if goals:
+        g = goals[0]
+        if float(g["target_amount"]) > 0:
+            pct_setback = round((body.price / float(g["target_amount"])) * 100, 1)
+            goal_note = f" Sets your '{g['title']}' goal back by {pct_setback}% (₹{g['remaining']} left to save)."
+    message = f"{verdict}: {reason}{goal_note}"
     if lang != "en-IN" and os.getenv("SARVAM_API_KEY", "").strip():
         try:
             tr = await translate_text(message, source_language_code="en-IN", target_language_code=lang)
@@ -1779,6 +1828,11 @@ async def subscription_and_price_alerts(
         explanations.append(
             f"Repeat charge: {sub['merchant']} (~₹{sub['typical_amount']}, {sub['count']} times, last {sub['last_date']})."
         )
+    for up in raw.get("upcoming_bills", []):
+        due_msg = "due today" if up["days_until_due"] == 0 else (f"due in {up['days_until_due']} day(s)" if up["days_until_due"] > 0 else "overdue")
+        explanations.append(
+            f"Upcoming bill reminder: {up['merchant']} (~₹{up['expected_amount']}) is {due_msg} on {up['due_date']}."
+        )
     for pr in raw["price_rises"]:
         explanations.append(
             f"Price rise: {pr['item']} at {pr['merchant']} jumped {pr['pct_increase']}% (₹{pr['previous_price']} → ₹{pr['current_price']})."
@@ -1805,6 +1859,7 @@ async def subscription_and_price_alerts(
 
     return {
         "subscriptions": raw["subscriptions"],
+        "upcoming_bills": raw.get("upcoming_bills", []),
         "price_rises": raw["price_rises"],
         "explanations": explanations,
         "summary": summary_text,
@@ -1920,12 +1975,18 @@ class SmartInputRequest(BaseModel):
     date: str = ""
     time: str = ""
     compare_with_bill_id: int | None = None
+    previous_filter: dict[str, Any] | None = None
 
 
 def _heuristic_smart_intent(text: str) -> str:
     import re
 
     low = f" {text.strip().lower()} "
+    if any(k in low for k in (" ko ", " diye", " diya", " udhaar", " split with ", " split among ", " owes me ")):
+        if re.search(r"\d+", text):
+            return "udhaar"
+    if re.search(r"\bsave\s+(?:₹|rs\.?|inr)?\s*\d+", low) and any(k in low for k in (" for ", " goal", " by ")):
+        return "goal"
     if any(
         k in low
         for k in (
@@ -1950,6 +2011,9 @@ def _heuristic_smart_intent(text: str) -> str:
             " total spent ",
             " pe kitna ",
             " par kitna ",
+            " pichhle mahine",
+            " pichle mahine",
+            " last month",
             " batao ",
             " bata ",
             " kharch ",
@@ -1962,12 +2026,36 @@ def _heuristic_smart_intent(text: str) -> str:
     return "entry"
 
 
+def _parse_udhaar_or_split(raw: str) -> dict[str, Any]:
+    import re
+
+    low = raw.lower()
+    m_split = re.search(r"(?:split\s+(?:with|among)\s+)(\d+)", low)
+    nums = [float(x.replace(",", "")) for x in re.findall(r"\d[\d,]*(?:\.\d+)?", raw)]
+    if m_split and nums:
+        total = nums[0]
+        ways = max(2, int(m_split.group(1)))
+        per_person = round(total / ways, 2)
+        return {
+            "person_name": f"Split ({ways} ways)",
+            "amount": round(total - per_person, 2),
+            "direction": "lent",
+            "note": raw,
+            "per_person": per_person,
+        }
+    m_person = re.search(r"^([a-zA-Z]+)\s+ko\b", raw.strip(), flags=re.IGNORECASE)
+    person = m_person.group(1).title() if m_person else "Friend"
+    amount = nums[0] if nums else 0.0
+    direction = "owed" if any(k in low for k in ("liya", "liye", "borrowed", "i owe")) else "lent"
+    return {"person_name": person, "amount": amount, "direction": direction, "note": raw}
+
+
 @app.post("/api/smart-input")
 async def smart_input(
     body: SmartInputRequest,
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Automatically classify voice/text as entry, multi-entry, query, recap, or should-i-buy."""
+    """Automatically classify voice/text as entry, multi-entry, query, recap, should-i-buy, udhaar, or goal."""
     import re
 
     raw = body.text.strip()
@@ -1978,7 +2066,8 @@ async def smart_input(
             cls_prompt = (
                 "Classify the user's message into ONE word: "
                 "'entry' (logging an expense or income), 'multi_entry' (multiple expenses in one sentence), "
-                "'query' (asking about past spending), 'recap' (asking for a summary), or 'should_i_buy'. "
+                "'query' (asking about past spending), 'recap' (asking for a summary), 'should_i_buy', "
+                "'udhaar' (money lent/borrowed or bill split), or 'goal' (a savings goal). "
                 "Reply with ONLY that single word."
             )
             res_cls = (
@@ -1988,10 +2077,44 @@ async def smart_input(
                     max_tokens=16,
                 )
             ).strip().lower()
-            if res_cls in {"entry", "multi_entry", "query", "recap", "should_i_buy"}:
+            if res_cls in {"entry", "multi_entry", "query", "recap", "should_i_buy", "udhaar", "goal"}:
                 intent = res_cls
         except Exception:
             pass
+
+    if intent == "udhaar":
+        parsed_u = _parse_udhaar_or_split(raw)
+        if parsed_u["amount"] <= 0:
+            raise HTTPException(status_code=400, detail="Include an amount for Udhaar or split.")
+        entry = create_udhaar(
+            str(user["id"]),
+            parsed_u["person_name"],
+            parsed_u["amount"],
+            parsed_u["direction"],
+            parsed_u["note"],
+        )
+        reminder = f"Hi {entry['person_name']}, gentle reminder for ₹{entry['amount']} ({entry['note']})."
+        return {
+            "intent": "udhaar",
+            "udhaar": entry,
+            "reminder": reminder,
+            "answer": f"Recorded Udhaar: {entry['person_name']} — ₹{entry['amount']} ({entry['direction']}).",
+        }
+
+    if intent == "goal":
+        m_amt = re.search(r"(\d[\d,]*(?:\.\d+)?)", raw)
+        target = float(m_amt.group(1).replace(",", "")) if m_amt else 0.0
+        m_for = re.search(r"\bfor\s+(?:a\s+|an\s+)?([a-zA-Z0-9 ]+?)(?:\s+by\s+([a-zA-Z0-9-]+))?$", raw, flags=re.IGNORECASE)
+        title = m_for.group(1).strip().title() if m_for else "Savings Goal"
+        target_date = m_for.group(2).strip() if (m_for and m_for.group(2)) else ""
+        if target <= 0:
+            raise HTTPException(status_code=400, detail="Include a target amount for your savings goal.")
+        goal = create_savings_goal(str(user["id"]), title, target, 0.0, target_date)
+        return {
+            "intent": "goal",
+            "goal": goal,
+            "answer": f"Savings goal created: '{goal['title']}' — ₹{goal['target_amount']}{(' by ' + goal['target_date']) if goal['target_date'] else ''}.",
+        }
 
     if intent == "should_i_buy":
         m = re.search(r"(\d[\d,]*(?:\.\d+)?)", raw)
@@ -2019,7 +2142,12 @@ async def smart_input(
 
     if intent == "query":
         res = await ask_bachatniti(
-            AskRequest(question=raw, speak=body.speak, language_code=body.language_code),
+            AskRequest(
+                question=raw,
+                speak=body.speak,
+                language_code=body.language_code,
+                previous_filter=body.previous_filter,
+            ),
             user=user,
         )
         return {"intent": "query", **res}
@@ -2041,130 +2169,202 @@ async def smart_input(
     return {"intent": "entry", "bill": bill}
 
 
-class SmartInputRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=1000)
-    speak: bool = False
-    language_code: str | None = None
-    date: str = ""
-    time: str = ""
-    compare_with_bill_id: int | None = None
+# ---------------------------------------------------------------------------
+# Udhaar, Savings Goals, Month-End PDF Report & Live STT WebSocket
+# ---------------------------------------------------------------------------
 
 
-def _heuristic_smart_intent(text: str) -> str:
-    import re
-
-    low = f" {text.strip().lower()} "
-    if any(
-        k in low
-        for k in (
-            "should i buy",
-            "can i buy",
-            "worth buying",
-            "kharidu",
-            "lena chahiye",
-            "lu kya",
-        )
-    ):
-        return "should_i_buy"
-    if any(k in low for k in ("recap", "weekly summary", "monthly summary")):
-        return "recap"
-    if text.strip().endswith("?") or any(
-        k in low
-        for k in (
-            " kitna ",
-            " how much ",
-            " how many ",
-            " what did i spend ",
-            " total spent ",
-            " pe kitna ",
-            " par kitna ",
-            " batao ",
-            " bata ",
-            " kharch ",
-        )
-    ):
-        return "query"
-    nums = re.findall(r"\d[\d,]*(?:\.\d+)?", text)
-    if len(nums) >= 2 and re.search(r"[,;\n]|\band\b", text, flags=re.IGNORECASE):
-        return "multi_entry"
-    return "entry"
+class GoalCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=100)
+    target_amount: float = Field(gt=0)
+    saved_amount: float = Field(default=0.0, ge=0)
+    target_date: str = ""
 
 
-@app.post("/api/smart-input")
-async def smart_input(
-    body: SmartInputRequest,
+class GoalContributeRequest(BaseModel):
+    amount: float = Field(gt=0)
+
+
+@app.get("/api/udhaar")
+async def get_udhaar_list(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return {"entries": list_udhaar(str(user["id"]))}
+
+
+@app.post("/api/udhaar/{udhaar_id}/settle")
+async def settle_udhaar_entry(udhaar_id: int, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, str]:
+    if not settle_udhaar(str(user["id"]), udhaar_id):
+        raise HTTPException(status_code=404, detail="Udhaar entry not found.")
+    return {"status": "settled"}
+
+
+@app.post("/api/udhaar/{udhaar_id}/reminder")
+async def draft_udhaar_reminder(
+    udhaar_id: int,
+    language_code: str = "en-IN",
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Automatically classify voice/text as entry, multi-entry, query, recap, or should-i-buy."""
-    import re
-
-    raw = body.text.strip()
-    intent = _heuristic_smart_intent(raw)
-
-    if os.getenv("SARVAM_API_KEY", "").strip() and intent == "entry":
-        # Double-check ambiguous phrasing with Sarvam 105B
+    entries = {e["id"]: e for e in list_udhaar(str(user["id"]))}
+    entry = entries.get(udhaar_id)
+    if not entry:
+        raise HTTPException(status_code=404, detail="Udhaar entry not found.")
+    msg = f"Hi {entry['person_name']}, just a polite reminder about ₹{entry['amount']} ({entry['note'] or 'shared expense'}). Thanks!"
+    if language_code not in {"en-IN", "auto"} and os.getenv("SARVAM_API_KEY", "").strip():
         try:
-            cls_prompt = (
-                "Classify the user's message into ONE word: "
-                "'entry' (logging an expense or income), 'multi_entry' (multiple expenses in one sentence), "
-                "'query' (asking about past spending), 'recap' (asking for a summary), or 'should_i_buy'. "
-                "Reply with ONLY that single word."
-            )
-            res_cls = (
-                await chat_completion(
-                    [{"role": "system", "content": cls_prompt}, {"role": "user", "content": raw}],
-                    temperature=0.0,
-                    max_tokens=16,
-                )
-            ).strip().lower()
-            if res_cls in {"entry", "multi_entry", "query", "recap", "should_i_buy"}:
-                intent = res_cls
+            tr = await translate_text(msg, source_language_code="en-IN", target_language_code=language_code)
+            msg = tr.get("translated_text") or msg
         except Exception:
             pass
+    return {"reminder": msg, "language_code": language_code}
 
-    if intent == "should_i_buy":
-        m = re.search(r"(\d[\d,]*(?:\.\d+)?)", raw)
-        price = float(m.group(1).replace(",", "")) if m else 0.0
-        item = re.sub(r"(\d[\d,]*(?:\.\d+)?)", " ", raw)
-        item = re.sub(
-            r"\b(should|i|buy|can|this|for|at|rupees|ruppees|rs|inr|kya|main|kharidu|lena|chahiye)\b",
-            " ",
-            item,
-            flags=re.IGNORECASE,
-        )
-        item = re.sub(r"[₹?]+", " ", item)
-        item = re.sub(r"\s+", " ", item).strip() or raw
-        if price <= 0:
-            raise HTTPException(status_code=400, detail="Include a price to check (e.g. Should I buy sneakers for 2500?).")
-        res = await should_i_buy(
-            ShouldIBuyRequest(item=item, price=price, speak=body.speak, language_code=body.language_code),
-            user=user,
-        )
-        return {"intent": "should_i_buy", **res, "answer": res["message"]}
 
-    if intent == "recap":
-        res = await spoken_recap(speak=body.speak, language_code=body.language_code, user=user)
-        return {"intent": "recap", **res, "answer": res["recap_text"]}
+@app.get("/api/goals")
+async def get_goals(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return {"goals": list_savings_goals(str(user["id"]))}
 
-    if intent == "query":
-        res = await ask_bachatniti(
-            AskRequest(question=raw, speak=body.speak, language_code=body.language_code),
-            user=user,
-        )
-        return {"intent": "query", **res}
 
-    if intent == "multi_entry":
-        res = await parse_multi_expenses(MultiExpenseParseRequest(text=raw), _user=user)
-        return {"intent": "multi_entry", **res}
+@app.post("/api/goals")
+async def add_goal(body: GoalCreateRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return create_savings_goal(str(user["id"]), body.title, body.target_amount, body.saved_amount, body.target_date)
 
-    bill = await quick_add_expense(
-        QuickExpenseRequest(
-            text=raw,
-            entry_type="auto",
-            date=body.date,
-            time=body.time,
-            compare_with_bill_id=body.compare_with_bill_id,
-        ),
-        user=user,
+
+@app.post("/api/goals/{goal_id}/contribute")
+async def contribute_goal(
+    goal_id: int,
+    body: GoalContributeRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    g = contribute_savings_goal(str(user["id"]), goal_id, body.amount)
+    if not g:
+        raise HTTPException(status_code=404, detail="Savings goal not found.")
+    return g
+
+
+@app.delete("/api/goals/{goal_id}")
+async def remove_goal(goal_id: int, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, bool]:
+    return {"deleted": delete_savings_goal(str(user["id"]), goal_id)}
+
+
+def _build_simple_pdf(lines: list[str]) -> bytes:
+    """Build a minimal valid single-page PDF 1.4 document with Helvetica text."""
+    def _pdf_escape(s: str) -> str:
+        ascii_safe = s.encode("latin-1", "replace").decode("latin-1")
+        return ascii_safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+    text_ops = ["BT", "/F1 11 Tf", "50 760 Td", "16 TL"]
+    for idx, line in enumerate(lines[:42]):
+        esc = _pdf_escape(line)
+        text_ops.append(f"({esc}) Tj" if idx == 0 else f"T* ({esc}) Tj")
+    text_ops.append("ET")
+    stream = "\n".join(text_ops).encode("latin-1")
+
+    objs = [
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+        b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n",
+        f"4 0 obj << /Length {len(stream)} >> stream\n".encode("latin-1") + stream + b"\nendstream endobj\n",
+        b"5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+    ]
+    buf = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objs:
+        offsets.append(len(buf))
+        buf.extend(obj)
+    xref_pos = len(buf)
+    buf.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("latin-1"))
+    for off in offsets[1:]:
+        buf.extend(f"{off:010d} 00000 n \n".encode("latin-1"))
+    buf.extend(f"trailer << /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("latin-1"))
+    return bytes(buf)
+
+
+@app.get("/api/reports/monthly.pdf")
+async def download_monthly_report_pdf(
+    month: str | None = None,
+    language_code: str = "en-IN",
+    user: dict[str, Any] = Depends(get_current_user),
+) -> Response:
+    """Generate downloadable month-end PDF with totals, categories, and change from last month."""
+    user_id = str(user["id"])
+    target_month = month or datetime.now(timezone.utc).strftime("%Y-%m")
+    prev_month = _prev_month_str(target_month)
+    curr = get_monthly_stats(user_id, target_month)
+    prev = get_monthly_stats(user_id, prev_month)
+    diff = round(curr["total_spend"] - prev["total_spend"], 2)
+    diff_sign = "+" if diff >= 0 else ""
+
+    lines = [
+        f"BachatNiti Month-End Report - {target_month}",
+        "=" * 48,
+        f"Total Income: Rs. {curr['total_income']}",
+        f"Total Expense: Rs. {curr['total_spend']} ({curr['bill_count']} bills)",
+        f"Last Month ({prev_month}) Expense: Rs. {prev['total_spend']}",
+        f"Change vs Last Month: {diff_sign}Rs. {diff}",
+        "",
+        "Category Breakdown:",
+    ]
+    for cat in curr["by_category"]:
+        lines.append(f"  - {cat['category'].title()}: Rs. {cat['amount']}")
+    if not curr["by_category"]:
+        lines.append("  - No expenses recorded this month.")
+
+    if language_code not in {"en-IN", "auto"} and os.getenv("SARVAM_API_KEY", "").strip():
+        translated: list[str] = []
+        for ln in lines:
+            if not ln.strip() or ln.startswith("="):
+                translated.append(ln)
+                continue
+            try:
+                tr = await translate_text(ln, source_language_code="en-IN", target_language_code=language_code)
+                translated.append(tr.get("translated_text") or ln)
+            except Exception:
+                translated.append(ln)
+        lines = translated
+
+    pdf_bytes = _build_simple_pdf(lines)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="BachatNiti_Report_{target_month}.pdf"'},
     )
-    return {"intent": "entry", "bill": bill}
+
+
+@app.websocket("/ws/transcribe")
+async def live_transcribe_ws(websocket: WebSocket) -> None:
+    """Live streaming STT proxy to Sarvam Saaras v4 WebSocket with user keyterms."""
+    await websocket.accept()
+    api_key = os.getenv("SARVAM_API_KEY", "").strip()
+    if not api_key:
+        await websocket.send_json({"type": "error", "detail": "SARVAM_API_KEY not configured for live streaming."})
+        await websocket.close()
+        return
+    try:
+        import websockets  # type: ignore
+
+        uid = websocket.query_params.get("user_id", "")
+        terms = get_user_keyterms(uid) if uid else []
+        qs = f"model=saaras:v4&language_code=unknown"
+        if terms:
+            from urllib.parse import quote
+
+            qs += f"&keyterms={quote(json.dumps(terms))}"
+        uri = f"wss://api.sarvam.ai/speech-to-text-realtime/ws?{qs}"
+        async with websockets.connect(uri, additional_headers={"api-subscription-key": api_key}) as upstream:
+            import asyncio
+
+            async def _c2u() -> None:
+                while True:
+                    msg = await websocket.receive_text()
+                    await upstream.send(msg)
+
+            async def _u2c() -> None:
+                async for msg in upstream:
+                    await websocket.send_text(msg)
+
+            await asyncio.gather(_c2u(), _u2c())
+    except WebSocketDisconnect:
+        return
+    except Exception as exc:
+        try:
+            await websocket.send_json({"type": "error", "detail": str(exc)})
+        except Exception:
+            pass
