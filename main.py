@@ -1512,7 +1512,7 @@ async def ask_bachatniti(
             raw = await chat_completion(
                 [{"role": "system", "content": sys_prompt}, {"role": "user", "content": body.question}],
                 temperature=0.0,
-                max_tokens=200,
+                max_tokens=800,
             )
             parsed_filt = _extract_json_block(raw)
             if isinstance(parsed_filt, dict):
@@ -1546,7 +1546,7 @@ async def ask_bachatniti(
             worded = await chat_completion(
                 [{"role": "system", "content": wording_prompt}, {"role": "user", "content": body.question}],
                 temperature=0.2,
-                max_tokens=160,
+                max_tokens=800,
             )
             if worded:
                 answer = worded
@@ -1659,7 +1659,7 @@ async def parse_multi_expenses(
             raw = await chat_completion(
                 [{"role": "system", "content": prompt}, {"role": "user", "content": body.text}],
                 temperature=0.0,
-                max_tokens=400,
+                max_tokens=800,
             )
             parsed_arr = _extract_json_block(raw)
             if isinstance(parsed_arr, list) and parsed_arr:
@@ -1720,15 +1720,17 @@ async def should_i_buy(
                     "past_pattern": pat,
                 },
                 questions={
-                    "should_buy": {
-                        "type": "choice",
-                        "options": ["Buy", "Think Twice", "Skip"],
+                    "should_skip": {
+                        "type": "noul",
+                        "instructions": f"Is buying '{body.item}' for Rs.{body.price} impulsive or risky for the user's budget and past patterns?",
                     }
                 },
             )
-            ans = (prism_res.get("answers") or {}).get("should_buy") or {}
-            if ans.get("choice") in {"Buy", "Think Twice", "Skip"}:
-                verdict = ans["choice"]
+            ans = (prism_res.get("answers") or {}).get("should_skip") or {}
+            if "noul" in ans:
+                score = float(ans["noul"])
+                if not (budget_info and budget_info["remaining"] < body.price):
+                    verdict = "Skip" if score >= 0.72 else ("Think Twice" if score >= 0.45 else "Buy")
                 source = "sarvam-prism"
         except Exception:
             pass
@@ -1849,7 +1851,7 @@ async def subscription_and_price_alerts(
             res_text = await chat_completion(
                 [{"role": "system", "content": prompt}, {"role": "user", "content": json.dumps(raw)}],
                 temperature=0.2,
-                max_tokens=180,
+                max_tokens=800,
             )
             if res_text:
                 summary_text = res_text
@@ -2074,7 +2076,7 @@ async def smart_input(
                 await chat_completion(
                     [{"role": "system", "content": cls_prompt}, {"role": "user", "content": raw}],
                     temperature=0.0,
-                    max_tokens=16,
+                    max_tokens=800,
                 )
             ).strip().lower()
             if res_cls in {"entry", "multi_entry", "query", "recap", "should_i_buy", "udhaar", "goal"}:
