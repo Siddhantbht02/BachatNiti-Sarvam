@@ -843,13 +843,12 @@
           <div id="upload-status" class="status-line" role="status" aria-live="polite"></div>
         </section>
 
-        <!-- Smart Coach & Tools (Should I Buy, Budgets, Alerts, Statement Import) -->
+        <!-- Smart Coach & Tools (Should I Buy, Budgets, Alerts) -->
         <section id="coach-card" class="card">
           <div class="row" style="gap: 8px; margin-bottom: 12px; flex-wrap: wrap;">
             <button type="button" class="coach-tab-btn" id="tab-btn-buy" onclick="switchCoachTab('buy')">Should I Buy?</button>
             <button type="button" class="coach-tab-btn secondary" id="tab-btn-budgets" onclick="switchCoachTab('budgets')">Budgets</button>
             <button type="button" class="coach-tab-btn secondary" id="tab-btn-alerts" onclick="switchCoachTab('alerts')">Alerts</button>
-            <button type="button" class="coach-tab-btn secondary" id="tab-btn-stmt" onclick="switchCoachTab('stmt')">Statement PDF</button>
           </div>
 
           <div id="coach-tab-buy">
@@ -875,14 +874,6 @@
           <div id="coach-tab-alerts" class="hidden">
             <div id="alerts-summary" class="muted" style="margin-bottom: 8px;">Checking repeat charges &amp; price rises...</div>
             <div id="alerts-list"></div>
-          </div>
-
-          <div id="coach-tab-stmt" class="hidden">
-            <div class="row" style="gap: 8px;">
-              <input id="stmt-file" type="file" accept=".pdf,image/*" style="flex: 1;" />
-              <button type="button" onclick="importStatementPDF(this)">Import Statement</button>
-            </div>
-            <div id="stmt-status" class="status-line" style="margin-top: 8px;"></div>
           </div>
         </section>
 
@@ -1104,7 +1095,7 @@
           <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8" />
         </svg>
       </button>
-      <button id="bottom-cam-btn" type="button" class="bottom-action-btn" aria-label="Click Image" title="Click Image" style="border-color: var(--text);" onclick="document.getElementById('bill-file').click()">
+      <button id="bottom-cam-btn" type="button" class="bottom-action-btn" aria-label="Click Image or Add File" title="Camera or File" style="border-color: var(--text);" onclick="openSheet('sheet-image')">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
           <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
           <circle cx="12" cy="13" r="4" />
@@ -1150,25 +1141,31 @@
     </div>
   </div>
 
-  <!-- Bottom Sheet 2: Click Image / Upload Bill -->
-  <div id="sheet-image" class="bottom-sheet" role="dialog" aria-modal="true" aria-label="Click Image">
+  <!-- Bottom Sheet 2: Open Camera or Add File -->
+  <div id="sheet-image" class="bottom-sheet" role="dialog" aria-modal="true" aria-label="Open Camera or Add File">
     <div class="bottom-sheet-inner">
       <div class="sheet-head">
-        <h2 style="margin: 0;">Click or Upload Bill Image</h2>
+        <h2 style="margin: 0;">Add Bill or Receipt</h2>
         <button type="button" class="secondary" onclick="closeAllSheets()">Close</button>
       </div>
+      <div class="row" style="gap: 10px; margin-bottom: 12px;">
+        <button type="button" style="flex: 1;" onclick="document.getElementById('bill-camera-file').click()">Open Camera</button>
+        <button type="button" class="secondary" style="flex: 1;" onclick="document.getElementById('bill-file').click()">Add File</button>
+      </div>
+      <input id="bill-camera-file" type="file" accept="image/*" capture="environment" class="hidden" onchange="onBillFilePicked(this)" />
+      <input id="bill-file" type="file" accept="image/*,.pdf" class="hidden" onchange="onBillFilePicked(this)" />
+      <div id="selected-file-name" class="muted" style="margin-bottom: 12px;">Choose Open Camera or Add File above.</div>
       <div style="margin-bottom: 12px;">
         <label for="compare-bill-select">Compare with saved bill (optional)</label>
         <select id="compare-bill-select">
           <option value="">None (just audit this bill)</option>
         </select>
       </div>
-      <div style="margin-bottom: 12px;">
-        <label for="bill-file">Receipt Photo or PDF</label>
-        <input id="bill-file" type="file" accept="image/*,.pdf" capture="environment" onchange="onBillFilePicked()" />
-        <div id="selected-file-name" class="muted" style="margin-top: 6px;">No image chosen yet.</div>
+      <div class="row" style="gap: 8px;">
+        <button id="image-save-btn" type="button" style="flex: 1;" onclick="uploadBill(this)">Save &amp; Audit Bill</button>
+        <button type="button" class="secondary" onclick="importStatementFromSheet(this)">Import Statement</button>
       </div>
-      <button id="image-save-btn" type="button" style="width: 100%;" onclick="uploadBill(this)">Save &amp; Audit Bill</button>
+      <div id="stmt-status" class="status-line" style="margin-top: 8px;"></div>
     </div>
   </div>
 
@@ -1246,7 +1243,7 @@
     }
 
     function switchCoachTab(tab) {
-      for (const name of ["buy", "budgets", "alerts", "stmt"]) {
+      for (const name of ["buy", "budgets", "alerts"]) {
         document.getElementById(`coach-tab-${name}`).classList.toggle("hidden", name !== tab);
         document.getElementById(`tab-btn-${name}`).className = name === tab ? "coach-tab-btn" : "coach-tab-btn secondary";
       }
@@ -1324,11 +1321,11 @@
       listEl.innerHTML = (data.explanations || []).map(e => `<div class="audit-item" style="padding:8px 10px;">${escHtml(e)}</div>`).join("");
     }
 
-    async function importStatementPDF(btn) {
-      const f = document.getElementById("stmt-file").files[0];
+    async function importStatementFromSheet(btn) {
+      const f = selectedUploadFile || document.getElementById("bill-file").files[0] || document.getElementById("bill-camera-file").files[0];
       const st = document.getElementById("stmt-status");
       if (!f) {
-        st.textContent = "Choose a bank or UPI statement PDF first.";
+        st.textContent = "Choose Add File to select a bank or UPI statement PDF first.";
         return;
       }
       await withBusy(btn, async () => {
@@ -1451,9 +1448,12 @@
       }
     }
 
-    function onBillFilePicked() {
-      const f = document.getElementById("bill-file").files[0];
-      document.getElementById("selected-file-name").textContent = f ? `Selected: ${f.name}` : "No image chosen yet.";
+    let selectedUploadFile = null;
+
+    function onBillFilePicked(inputEl) {
+      const f = inputEl && inputEl.files && inputEl.files[0];
+      selectedUploadFile = f || null;
+      document.getElementById("selected-file-name").textContent = f ? `Selected: ${f.name}` : "Choose Open Camera or Add File above.";
       if (f) {
         openSheet("sheet-image");
       }
@@ -1590,13 +1590,13 @@
     }
 
     async function uploadBill(btn) {
-      const fileInput = document.getElementById("bill-file");
-      if (!fileInput.files.length) {
-        document.getElementById("upload-status").textContent = "Please choose a bill PDF or photo first.";
+      const f = selectedUploadFile || document.getElementById("bill-file").files[0] || document.getElementById("bill-camera-file").files[0];
+      if (!f) {
+        document.getElementById("selected-file-name").textContent = "Please choose Open Camera or Add File first.";
         return;
       }
       const form = new FormData();
-      form.append("file", fileInput.files[0]);
+      form.append("file", f);
       await postBillForm(form, "Extracting items via Sarvam Extract & triaging with Sarvam Prism...", btn);
     }
 
@@ -2825,7 +2825,7 @@
     }
 
     function switchCoachTab(tab) {
-      for (const name of ["buy", "budgets", "alerts", "stmt"]) {
+      for (const name of ["buy", "budgets", "alerts"]) {
         document.getElementById(`coach-tab-${name}`).classList.toggle("hidden", name !== tab);
         document.getElementById(`tab-btn-${name}`).className = name === tab ? "coach-tab-btn" : "coach-tab-btn secondary";
       }
@@ -2903,11 +2903,11 @@
       listEl.innerHTML = (data.explanations || []).map(e => `<div class="audit-item" style="padding:8px 10px;">${escHtml(e)}</div>`).join("");
     }
 
-    async function importStatementPDF(btn) {
-      const f = document.getElementById("stmt-file").files[0];
+    async function importStatementFromSheet(btn) {
+      const f = selectedUploadFile || document.getElementById("bill-file").files[0] || document.getElementById("bill-camera-file").files[0];
       const st = document.getElementById("stmt-status");
       if (!f) {
-        st.textContent = "Choose a bank or UPI statement PDF first.";
+        st.textContent = "Choose Add File to select a bank or UPI statement PDF first.";
         return;
       }
       await withBusy(btn, async () => {
