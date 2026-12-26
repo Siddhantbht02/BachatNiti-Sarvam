@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -12,8 +13,8 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -27,6 +28,7 @@ from checks import (
     compare_month_with_baseline,
     compute_bill_totals,
     evaluate_rules_for_bill,
+    guess_bucket,
     normalize_extract_response,
     pick_items_to_ask,
 )
@@ -55,9 +57,11 @@ from db import (
     get_purchase_time_distribution,
     get_spending_insights,
     get_summary,
+    get_user_cache,
     get_user_keyterms,
     get_user_preferences,
     init_db,
+    invalidate_user_cache,
     list_baselines,
     list_bills,
     list_budgets_with_usage,
@@ -71,9 +75,11 @@ from db import (
     replace_rule_checks_for_bill,
     save_bill_name,
     save_verdict,
+    set_user_cache,
     settle_udhaar,
     unmerge_bill,
     update_bill_items_and_totals,
+    update_bill_items_triage,
     update_item_review_status,
     update_learned_pattern,
     upsert_budget,
@@ -84,6 +90,8 @@ from sarvam import (
     STATEMENT_SCHEMA,
     SarvamAPIError,
     chat_completion,
+    chat_completion_stream,
+    close_shared_http_client,
     evaluate_prism,
     extract_document,
     get_extract_results,
@@ -105,6 +113,7 @@ STATIC_DIR = BASE_DIR / "static"
 async def lifespan(_app: FastAPI):
     init_db()
     yield
+    await close_shared_http_client()
 
 
 app = FastAPI(
@@ -334,6 +343,24 @@ def _save_original_upload(user_id: str, searchable_name: str, filename: str, con
     return str(target)
 
 
+async def _bg_enrich_and_precompute(user_id: str, bill_id: int | None, parsed: dict[str, Any] | None) -> None:
+    """Run non-urgent Prism triage and precompute recap/alerts cache in the background."""
+    try:
+        if bill_id and parsed and parsed.get("entry_type", "expense") != "income":
+            triaged, src = await pick_items_to_ask(
+                items=parsed["items"],
+                bill_time=parsed.get("time", ""),
+                past_verdicts=get_past_verdicts_summary(user_id),
+            )
+            update_bill_items_triage(bill_id, triaged, src)
+        # Precompute recap & alerts so they're ready when opened
+        invalidate_user_cache(user_id)
+        await _build_recap_payload(user_id, speak=False, language_code=None)
+        await _build_alerts_payload(user_id)
+    except Exception:
+        pass
+
+
 async def _finalize_bill(
     user_id: str,
     parsed: dict[str, Any],
@@ -344,8 +371,9 @@ async def _finalize_bill(
     stored_path: str = "",
     file_hash: str = "",
     duplicate_of: dict[str, Any] | None = None,
+    background_tasks: BackgroundTasks | None = None,
 ) -> dict[str, Any]:
-    """Shared pipeline: compute totals, triage items, persist bill, check rules, and compare."""
+    """Shared pipeline: compute totals, triage items (fast-save + bg Prism if requested), persist bill, check rules."""
     totals = compute_bill_totals(
         items=parsed["items"],
         fees=parsed.get("fees", 0.0),
@@ -360,6 +388,7 @@ async def _finalize_bill(
         total=totals["computed_total"] or parsed.get("printed_total", 0.0),
     )
     entry_type = parsed.get("entry_type", "expense")
+    defer_prism = bool(background_tasks is not None and os.getenv("SARVAM_API_KEY", "").strip() and entry_type != "income")
     if entry_type == "income":
         triaged_items = [
             {
@@ -372,6 +401,24 @@ async def _finalize_bill(
             for it in parsed["items"]
         ]
         triage_source = "income"
+    elif defer_prism:
+        triaged_items = []
+        bill_time = parsed.get("time", "")
+        for it in parsed["items"]:
+            amt = float(it.get("amount", 0) or 0)
+            cat = str(it.get("category") or "").strip() or _guess_category(str(it.get("name", "")))
+            bucket = str(it.get("bucket") or "").strip() or guess_bucket(cat, amt, bill_time)
+            triaged_items.append(
+                {
+                    **it,
+                    "category": cat,
+                    "bucket": bucket,
+                    "review_status": "pending_review" if bucket in {"Luxury", "Impulsive"} else "none",
+                    "flagged": bucket in {"Luxury", "Impulsive"},
+                    "priority": 0.7 if bucket in {"Luxury", "Impulsive"} else 0.1,
+                }
+            )
+        triage_source = "pending_prism"
     else:
         triaged_items, triage_source = await pick_items_to_ask(
             items=parsed["items"],
@@ -409,6 +456,10 @@ async def _finalize_bill(
         replace_rule_checks_for_bill(bill_id, rule_results)
 
     bill = get_bill_with_details(bill_id, user_id)
+    if background_tasks is not None:
+        background_tasks.add_task(_bg_enrich_and_precompute, user_id, bill_id if defer_prism else None, parsed if defer_prism else None)
+    else:
+        invalidate_user_cache(user_id)
     if bill:
         if warning:
             bill["warning"] = warning
@@ -1138,6 +1189,7 @@ def _parse_quick_text_entry(text: str, explicit_type: str = "auto") -> dict[str,
 @app.post("/expenses")
 async def quick_add_expense(
     body: QuickExpenseRequest,
+    background_tasks: BackgroundTasks = None,
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Quickly enter expenses or income; auto-detects income and auto-categorises expenses."""
@@ -1185,6 +1237,7 @@ async def quick_add_expense(
         user_id=str(user["id"]),
         parsed=parsed,
         compare_with_bill_id=body.compare_with_bill_id,
+        background_tasks=background_tasks,
     )
 
 
@@ -1493,33 +1546,35 @@ async def ask_bachatniti(
     body: AskRequest,
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Ask BachatNiti: Sarvam 105B converts question to filter (supporting follow-ups), DB does exact math."""
+    """Ask BachatNiti: run LID + Sarvam 105B filter in parallel, DB does exact math, 105B words reply."""
     user_id = str(user["id"])
-    lang = await _detect_reply_language(body.question, user_id, body.language_code)
     filt = _heuristic_question_filter(body.question, body.previous_filter)
     used_model = "heuristic"
 
     if os.getenv("SARVAM_API_KEY", "").strip():
-        try:
-            now_ym = datetime.now(timezone.utc).strftime("%Y-%m")
-            prev_ctx = f" Previous filter: {json.dumps(body.previous_filter)}. If this is a follow-up (e.g. 'and last month?'), keep unchanged fields and only update what changed." if body.previous_filter else ""
-            sys_prompt = (
-                "Convert the user's expense question into a JSON filter with keys: "
-                "category (string or null), item_query (string or null), merchant (string or null), "
-                f"month (YYYY-MM or null, current month is {now_ym}), bucket (Essential|Luxury|Impulsive or null), "
-                f"days (integer or null).{prev_ctx} Return ONLY valid JSON."
-            )
-            raw = await chat_completion(
+        now_ym = datetime.now(timezone.utc).strftime("%Y-%m")
+        prev_ctx = f" Prev filter: {json.dumps(body.previous_filter)}. Update only what changed." if body.previous_filter else ""
+        sys_prompt = (
+            "Output ONLY JSON filter keys: category, item_query, merchant, "
+            f"month (YYYY-MM, now={now_ym}), bucket (Essential|Luxury|Impulsive|null), days (int|null).{prev_ctx}"
+        )
+        lang_res, filt_res = await asyncio.gather(
+            _detect_reply_language(body.question, user_id, body.language_code),
+            chat_completion(
                 [{"role": "system", "content": sys_prompt}, {"role": "user", "content": body.question}],
                 temperature=0.0,
-                max_tokens=800,
-            )
-            parsed_filt = _extract_json_block(raw)
+                max_tokens=500,
+            ),
+            return_exceptions=True,
+        )
+        lang = lang_res if isinstance(lang_res, str) else _heuristic_lang(body.question)
+        if isinstance(filt_res, str):
+            parsed_filt = _extract_json_block(filt_res)
             if isinstance(parsed_filt, dict):
                 filt = parsed_filt
                 used_model = "sarvam-105b"
-        except Exception:
-            pass
+    else:
+        lang = await _detect_reply_language(body.question, user_id, body.language_code)
 
     stats = query_expenses_by_filter(
         user_id=user_id,
@@ -1582,14 +1637,14 @@ async def speak_text(
     return await text_to_speech(body.text, language_code=lang, speaker=body.speaker)
 
 
-@app.get("/api/recap")
-async def spoken_recap(
+async def _build_recap_payload(
+    user_id: str,
     speak: bool = False,
     language_code: str | None = None,
-    user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """30-second recap of spending, rules kept, and money not spent, optionally spoken via Bulbul v4 Flash."""
-    user_id = str(user["id"])
+    cached = None if speak else get_user_cache(user_id, "recap")
+    if cached and (not language_code or cached.get("language_code") == language_code):
+        return cached
     summary_data = get_summary(user_id)
     ym = datetime.now(timezone.utc).strftime("%Y-%m")
     monthly = get_monthly_stats(user_id, ym)
@@ -1606,20 +1661,30 @@ async def spoken_recap(
             recap_text = tr.get("translated_text") or recap_text
         except Exception:
             pass
-
-    tts_data = None
+    payload = {
+        "recap_text": recap_text,
+        "language_code": lang,
+        "audio_base64": "",
+        "audio_codec": "",
+    }
+    set_user_cache(user_id, "recap", payload)
     if speak and os.getenv("SARVAM_API_KEY", "").strip():
         try:
             tts_data = await text_to_speech(recap_text, language_code=lang)
+            payload = {**payload, "audio_base64": tts_data["audio_base64"], "audio_codec": tts_data["codec"]}
         except Exception:
-            tts_data = None
+            pass
+    return payload
 
-    return {
-        "recap_text": recap_text,
-        "language_code": lang,
-        "audio_base64": tts_data["audio_base64"] if tts_data else "",
-        "audio_codec": tts_data["codec"] if tts_data else "",
-    }
+
+@app.get("/api/recap")
+async def spoken_recap(
+    speak: bool = False,
+    language_code: str | None = None,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """30-second recap of spending, rules kept, and money not spent, precomputed and spoken via Bulbul v4 Flash."""
+    return await _build_recap_payload(str(user["id"]), speak=speak, language_code=language_code)
 
 
 def _heuristic_split_multi_expenses(text: str) -> list[dict[str, Any]]:
@@ -1818,12 +1883,10 @@ async def remove_budget(
     return {"deleted": delete_budget(str(user["id"]), category)}
 
 
-@app.get("/api/alerts/subscriptions")
-async def subscription_and_price_alerts(
-    user: dict[str, Any] = Depends(get_current_user),
-) -> dict[str, Any]:
-    """Detect repeat subscription charges & price rises in code, then explain simply via Sarvam 105B."""
-    user_id = str(user["id"])
+async def _build_alerts_payload(user_id: str) -> dict[str, Any]:
+    cached = get_user_cache(user_id, "alerts")
+    if cached:
+        return cached
     raw = detect_subscriptions_and_price_rises(user_id)
     explanations: list[str] = []
     for sub in raw["subscriptions"]:
@@ -1844,14 +1907,11 @@ async def subscription_and_price_alerts(
     source = "heuristic"
     if explanations and os.getenv("SARVAM_API_KEY", "").strip():
         try:
-            prompt = (
-                "Explain these subscription and price-rise alerts to the user in 2 short, plain-English sentences "
-                "using the exact numbers provided."
-            )
+            prompt = "Summarize these alerts in 2 short plain-English sentences using the exact numbers."
             res_text = await chat_completion(
                 [{"role": "system", "content": prompt}, {"role": "user", "content": json.dumps(raw)}],
                 temperature=0.2,
-                max_tokens=800,
+                max_tokens=600,
             )
             if res_text:
                 summary_text = res_text
@@ -1859,7 +1919,7 @@ async def subscription_and_price_alerts(
         except Exception:
             pass
 
-    return {
+    payload = {
         "subscriptions": raw["subscriptions"],
         "upcoming_bills": raw.get("upcoming_bills", []),
         "price_rises": raw["price_rises"],
@@ -1867,6 +1927,16 @@ async def subscription_and_price_alerts(
         "summary": summary_text,
         "source": source,
     }
+    set_user_cache(user_id, "alerts", payload)
+    return payload
+
+
+@app.get("/api/alerts/subscriptions")
+async def subscription_and_price_alerts(
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Return precomputed or fresh subscription, upcoming bill, and price-rise alerts."""
+    return await _build_alerts_payload(str(user["id"]))
 
 
 @app.post("/api/statements/import")
@@ -2169,6 +2239,104 @@ async def smart_input(
         user=user,
     )
     return {"intent": "entry", "bill": bill}
+
+
+@app.post("/api/smart-input/stream")
+async def smart_input_stream(
+    body: SmartInputRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> StreamingResponse:
+    """SSE endpoint: streams Sarvam 105B tokens and sends each finished sentence to Bulbul TTS."""
+    import re
+
+    async def _sse_events():
+        raw = body.text.strip()
+        user_id = str(user["id"])
+        intent = _heuristic_smart_intent(raw)
+
+        if intent == "query" and os.getenv("SARVAM_API_KEY", "").strip():
+            now_ym = datetime.now(timezone.utc).strftime("%Y-%m")
+            prev_ctx = f" Prev filter: {json.dumps(body.previous_filter)}. Update only what changed." if body.previous_filter else ""
+            sys_prompt = (
+                "Output ONLY JSON filter keys: category, item_query, merchant, "
+                f"month (YYYY-MM, now={now_ym}), bucket (Essential|Luxury|Impulsive|null), days (int|null).{prev_ctx}"
+            )
+            lang_res, filt_res = await asyncio.gather(
+                _detect_reply_language(raw, user_id, body.language_code),
+                chat_completion(
+                    [{"role": "system", "content": sys_prompt}, {"role": "user", "content": raw}],
+                    temperature=0.0,
+                    max_tokens=500,
+                ),
+                return_exceptions=True,
+            )
+            lang = lang_res if isinstance(lang_res, str) else _heuristic_lang(raw)
+            filt = _heuristic_question_filter(raw, body.previous_filter)
+            if isinstance(filt_res, str):
+                parsed_f = _extract_json_block(filt_res)
+                if isinstance(parsed_f, dict):
+                    filt = parsed_f
+
+            stats = query_expenses_by_filter(
+                user_id=user_id,
+                category=filt.get("category"),
+                item_query=filt.get("item_query"),
+                merchant=filt.get("merchant"),
+                month=filt.get("month"),
+                bucket=filt.get("bucket"),
+                days=filt.get("days"),
+            )
+            wording_prompt = (
+                f"Reply in {lang} in 1-2 short sentences using ONLY these exact DB numbers: "
+                f"total=₹{stats['total_amount']}, items={stats['match_count']}, bills={stats['bill_count']}."
+            )
+            full_text = ""
+            sent_buf = ""
+            try:
+                async for delta in chat_completion_stream(
+                    [{"role": "system", "content": wording_prompt}, {"role": "user", "content": raw}],
+                    temperature=0.2,
+                    max_tokens=600,
+                ):
+                    full_text += delta
+                    sent_buf += delta
+                    yield f"data: {json.dumps({'type': 'token', 'delta': delta})}\n\n"
+                    if body.speak and re.search(r"[.?!।]\s*$", sent_buf) and len(sent_buf.strip()) >= 8:
+                        sentence = sent_buf.strip()
+                        sent_buf = ""
+                        try:
+                            tts = await text_to_speech(sentence, language_code=lang)
+                            if tts.get("audio_base64"):
+                                yield f"data: {json.dumps({'type': 'audio', 'audio_base64': tts['audio_base64'], 'codec': tts['codec']})}\n\n"
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+            if not full_text.strip():
+                target_desc = filt.get("item_query") or filt.get("category") or "expenses"
+                full_text = f"You spent ₹{stats['total_amount']} on {target_desc} across {stats['match_count']} item(s)."
+                yield f"data: {json.dumps({'type': 'token', 'delta': full_text})}\n\n"
+                sent_buf = full_text
+
+            if body.speak and sent_buf.strip():
+                try:
+                    tts = await text_to_speech(sent_buf.strip(), language_code=lang)
+                    if tts.get("audio_base64"):
+                        yield f"data: {json.dumps({'type': 'audio', 'audio_base64': tts['audio_base64'], 'codec': tts['codec']})}\n\n"
+                except Exception:
+                    pass
+
+            yield f"data: {json.dumps({'type': 'done', 'intent': 'query', 'answer': full_text.strip(), 'filter': filt, 'stats': stats, 'language_code': lang})}\n\n"
+            return
+
+        # Non-streaming intents delegate cleanly to smart_input
+        res = await smart_input(body, user=user)
+        if body.speak and res.get("audio_base64"):
+            yield f"data: {json.dumps({'type': 'audio', 'audio_base64': res['audio_base64'], 'codec': res.get('audio_codec', 'mp3')})}\n\n"
+        yield f"data: {json.dumps({'type': 'done', **res})}\n\n"
+
+    return StreamingResponse(_sse_events(), media_type="text/event-stream")
 
 
 # ---------------------------------------------------------------------------

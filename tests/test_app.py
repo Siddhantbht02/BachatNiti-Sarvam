@@ -886,6 +886,12 @@ def test_followup_keyterms_udhaar_goals_upcoming_and_pdf_report(tmp_path, monkey
         assert pdf_resp.status_code == 200
         assert pdf_resp.headers["content-type"] == "application/pdf"
         assert pdf_resp.content.startswith(b"%PDF-1.4")
+
+        # 7. SSE streaming endpoint (/api/smart-input/stream)
+        stream_resp = client.post("/api/smart-input/stream", json={"text": "Is mahine chai pe kitna gaya?"})
+        assert stream_resp.status_code == 200
+        assert "text/event-stream" in stream_resp.headers["content-type"]
+        assert '"type": "done"' in stream_resp.text
     finally:
         app.dependency_overrides.clear()
 
@@ -1473,5 +1479,11 @@ def test_followup_keyterms_udhaar_goals_upcoming_and_pdf_report(tmp_path, monkey
         assert pdf_resp.status_code == 200
         assert pdf_resp.headers["content-type"] == "application/pdf"
         assert pdf_resp.content.startswith(b"%PDF-1.4")
+
+        # 7. SSE streaming endpoint (/api/smart-input/stream)
+        stream_resp = client.post("/api/smart-input/stream", json={"text": "Is mahine chai pe kitna gaya?"})
+        assert stream_resp.status_code == 200
+        assert "text/event-stream" in stream_resp.headers["content-type"]
+        assert '"type": "done"' in stream_resp.text
     finally:
         app.dependency_overrides.clear()

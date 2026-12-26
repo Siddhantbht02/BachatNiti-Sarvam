@@ -5,9 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import httpx
-
-from .client import get_sarvam_base_url, get_sarvam_headers, raise_for_sarvam_response
+from .client import get_sarvam_base_url, get_sarvam_headers, get_shared_http_client, raise_for_sarvam_response
 
 
 async def transcribe_audio(
@@ -27,12 +25,12 @@ async def transcribe_audio(
         if clean_terms:
             form_data["keyterms"] = json.dumps(clean_terms)
 
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.post(
-            f"{base_url}/speech-to-text",
-            headers=headers,
-            files={"file": (filename, audio_bytes, content_type)},
-            data=form_data,
-        )
+    client = get_shared_http_client()
+    resp = await client.post(
+        f"{base_url}/speech-to-text",
+        headers=headers,
+        files={"file": (filename, audio_bytes, content_type)},
+        data=form_data,
+    )
     raise_for_sarvam_response(resp, "Speech-to-Text")
     return resp.json()

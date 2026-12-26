@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import httpx
-
-from .client import get_sarvam_base_url, get_sarvam_headers, raise_for_sarvam_response
+from .client import get_sarvam_base_url, get_sarvam_headers, get_shared_http_client, raise_for_sarvam_response
 
 
 async def evaluate_prism(
@@ -24,11 +22,11 @@ async def evaluate_prism(
         "questions": questions,
     }
 
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.post(
-            f"{base_url}/v2/systemone",
-            headers=headers,
-            json=payload,
-        )
+    client = get_shared_http_client()
+    resp = await client.post(
+        f"{base_url}/v2/systemone",
+        headers=headers,
+        json=payload,
+    )
     raise_for_sarvam_response(resp, "Prism")
     return resp.json()

@@ -1,7 +1,7 @@
 """Sarvam AI API connectors: Extract, Prism, Translate, Dictate, 105B Chat, and Bulbul TTS."""
 
-from .chat import chat_completion, identify_language
-from .client import SarvamAPIError
+from .chat import chat_completion, chat_completion_stream, identify_language
+from .client import SarvamAPIError, close_shared_http_client
 from .dictate import transcribe_audio
 from .extract import (
     DEFAULT_BILL_SCHEMA,

@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import httpx
-
-from .client import get_sarvam_base_url, get_sarvam_headers, raise_for_sarvam_response
+from .client import get_sarvam_base_url, get_sarvam_headers, get_shared_http_client, raise_for_sarvam_response
 
 DEFAULT_SPEAKER_BY_LANG: dict[str, str] = {
     "en-IN": "simran_en_customer",
@@ -43,12 +41,12 @@ async def text_to_speech(
         "output_audio_codec": output_audio_codec,
         "speech_sample_rate": speech_sample_rate,
     }
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.post(
-            f"{base_url}/text-to-speech",
-            headers=headers,
-            json=payload,
-        )
+    client = get_shared_http_client()
+    resp = await client.post(
+        f"{base_url}/text-to-speech",
+        headers=headers,
+        json=payload,
+    )
     raise_for_sarvam_response(resp, "TTS")
     data = resp.json()
     audios = data.get("audios") or []

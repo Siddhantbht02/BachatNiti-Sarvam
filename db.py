@@ -235,6 +235,17 @@ def init_db() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_cache (
+                user_id TEXT NOT NULL,
+                cache_key TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (user_id, cache_key)
+            )
+            """
+        )
 
 
 def _now_iso() -> str:
@@ -921,6 +932,7 @@ def delete_user_data(user_id: str) -> None:
         conn.execute("DELETE FROM category_budgets WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM udhaar_entries WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM savings_goals WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM user_cache WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM user_preferences WHERE user_id = ?", (user_id,))
 
 
@@ -2358,6 +2370,65 @@ def delete_savings_goal(user_id: str, goal_id: int) -> bool:
             (goal_id, user_id),
         )
         return cur.rowcount > 0
+
+
+def get_user_cache(user_id: str, cache_key: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT payload_json FROM user_cache WHERE user_id = ? AND cache_key = ?",
+            (user_id, cache_key),
+        ).fetchone()
+    if not row:
+        return None
+    try:
+        return json.loads(row["payload_json"])
+    except json.JSONDecodeError:
+        return None
+
+
+def set_user_cache(user_id: str, cache_key: str, payload: dict[str, Any]) -> None:
+    now = _now_iso()
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO user_cache (user_id, cache_key, payload_json, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id, cache_key) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                updated_at = excluded.updated_at
+            """,
+            (user_id, cache_key, json.dumps(payload), now),
+        )
+
+
+def invalidate_user_cache(user_id: str) -> None:
+    with get_conn() as conn:
+        conn.execute("DELETE FROM user_cache WHERE user_id = ?", (user_id,))
+
+
+def update_bill_items_triage(bill_id: int, triaged_items: list[dict[str, Any]], triage_source: str) -> None:
+    with get_conn() as conn:
+        existing = conn.execute(
+            "SELECT id FROM bill_items WHERE bill_id = ? ORDER BY id ASC",
+            (bill_id,),
+        ).fetchall()
+        for row, item in zip(existing, triaged_items):
+            conn.execute(
+                """
+                UPDATE bill_items
+                SET category = ?, priority = ?, flagged = ?, bucket = ?, review_status = ?
+                WHERE id = ? AND manual_override = 0
+                """,
+                (
+                    item.get("category", "other"),
+                    float(item.get("priority", 0) or 0),
+                    1 if item.get("flagged") else 0,
+                    item.get("bucket", "Essential"),
+                    item.get("review_status", "none"),
+                    row["id"],
+                ),
+            )
+        conn.execute("UPDATE bills SET triage_source = ? WHERE id = ?", (triage_source, bill_id))
     m_low = merchant.strip().lower()
     for r in rows:
         rm = str(r["merchant"] or "").lower()
@@ -2496,3 +2567,62 @@ def delete_savings_goal(user_id: str, goal_id: int) -> bool:
             (goal_id, user_id),
         )
         return cur.rowcount > 0
+
+
+def get_user_cache(user_id: str, cache_key: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT payload_json FROM user_cache WHERE user_id = ? AND cache_key = ?",
+            (user_id, cache_key),
+        ).fetchone()
+    if not row:
+        return None
+    try:
+        return json.loads(row["payload_json"])
+    except json.JSONDecodeError:
+        return None
+
+
+def set_user_cache(user_id: str, cache_key: str, payload: dict[str, Any]) -> None:
+    now = _now_iso()
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO user_cache (user_id, cache_key, payload_json, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id, cache_key) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                updated_at = excluded.updated_at
+            """,
+            (user_id, cache_key, json.dumps(payload), now),
+        )
+
+
+def invalidate_user_cache(user_id: str) -> None:
+    with get_conn() as conn:
+        conn.execute("DELETE FROM user_cache WHERE user_id = ?", (user_id,))
+
+
+def update_bill_items_triage(bill_id: int, triaged_items: list[dict[str, Any]], triage_source: str) -> None:
+    with get_conn() as conn:
+        existing = conn.execute(
+            "SELECT id FROM bill_items WHERE bill_id = ? ORDER BY id ASC",
+            (bill_id,),
+        ).fetchall()
+        for row, item in zip(existing, triaged_items):
+            conn.execute(
+                """
+                UPDATE bill_items
+                SET category = ?, priority = ?, flagged = ?, bucket = ?, review_status = ?
+                WHERE id = ? AND manual_override = 0
+                """,
+                (
+                    item.get("category", "other"),
+                    float(item.get("priority", 0) or 0),
+                    1 if item.get("flagged") else 0,
+                    item.get("bucket", "Essential"),
+                    item.get("review_status", "none"),
+                    row["id"],
+                ),
+            )
+        conn.execute("UPDATE bills SET triage_source = ? WHERE id = ?", (triage_source, bill_id))

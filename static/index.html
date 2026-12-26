@@ -1751,15 +1751,45 @@
       });
     }
 
+    async function compressImageIfNeeded(file) {
+      if (!file || !file.type.startsWith("image/") || file.size < 350 * 1024) return file;
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 1400;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            const scale = Math.min(maxDim / width, maxDim / height);
+            width = Math.round(width * scale);
+            height = Math.round(height * scale);
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          canvas.getContext("2d").drawImage(img, 0, 0, width, height);
+          canvas.toBlob((blob) => {
+            if (!blob || blob.size >= file.size) return resolve(file);
+            resolve(new File([blob], file.name.replace(/\.\w+$/, ".jpg"), { type: "image/jpeg" }));
+          }, "image/jpeg", 0.82);
+        };
+        img.onerror = () => resolve(file);
+        img.src = URL.createObjectURL(file);
+      });
+    }
+
     async function uploadBill(btn) {
-      const f = selectedUploadFile || document.getElementById("bill-file").files[0] || document.getElementById("bill-camera-file").files[0];
-      if (!f) {
+      const rawFile = selectedUploadFile || document.getElementById("bill-file").files[0] || document.getElementById("bill-camera-file").files[0];
+      if (!rawFile) {
         document.getElementById("selected-file-name").textContent = "Please choose Open Camera or Add File first.";
         return;
       }
+      const progEl = document.getElementById("selected-file-name");
+      progEl.textContent = "Compressing photo...";
+      const f = await compressImageIfNeeded(rawFile);
+      progEl.textContent = `Uploading ${f.name} (${Math.round(f.size / 1024)} KB)...`;
       const form = new FormData();
       form.append("file", f);
-      await postBillForm(form, "Extracting items via Sarvam Extract & triaging with Sarvam Prism...", btn);
+      await postBillForm(form, "Extracting items via Sarvam Extract...", btn);
     }
 
     async function runReplay(replayId, btn) {
@@ -2397,71 +2427,117 @@
       }
     }
 
+    const audioQueue = [];
+    let audioPlaying = false;
+
+    function enqueueAudio(playerEl, b64, codec = "mp3") {
+      if (!b64 || !playerEl) return;
+      audioQueue.push({ playerEl, src: `data:audio/${codec || "mp3"};base64,${b64}` });
+      if (!audioPlaying) playNextQueuedAudio();
+    }
+
+    function playNextQueuedAudio() {
+      if (!audioQueue.length) { audioPlaying = false; return; }
+      audioPlaying = true;
+      const { playerEl, src } = audioQueue.shift();
+      playerEl.src = src;
+      playerEl.classList.remove("hidden");
+      playerEl.onended = () => playNextQueuedAudio();
+      playerEl.play().catch(() => playNextQueuedAudio());
+    }
+
+    async function callSmartInputStream(payload, onToken, onAudio, onDone) {
+      const res = await fetch("/api/smart-input/stream", {
+        method: "POST",
+        headers: authHeaders(true),
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || "Could not process request.");
+      }
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const lines = buf.split("\n\n");
+        buf = lines.pop() || "";
+        for (const chunk of lines) {
+          const line = chunk.trim();
+          if (!line.startsWith("data:")) continue;
+          const ev = JSON.parse(line.slice(5).trim());
+          if (ev.type === "token" && onToken) onToken(ev.delta);
+          else if (ev.type === "audio" && onAudio) onAudio(ev.audio_base64, ev.codec);
+          else if (ev.type === "done" && onDone) await onDone(ev);
+        }
+      }
+    }
+
     let lastQueryFilter = null;
 
     async function saveVoiceSheetExpense(btn, speakReply = true) {
       const raw = document.getElementById("voice-transcript").value.trim();
       const st = document.getElementById("voice-status");
       const title = document.getElementById("voice-sheet-title");
+      const vp = document.getElementById("voice-tts-player");
       if (!raw) {
         st.textContent = "Say or type an entry or question first.";
         return;
       }
       await withBusy(btn, async () => {
-        st.textContent = "Understanding your request...";
-        const now = new Date();
-        const res = await fetch("/api/smart-input", {
-          method: "POST",
-          headers: authHeaders(true),
-          body: JSON.stringify({
-            text: raw,
-            speak: speakReply,
-            date: now.toISOString().slice(0, 10),
-            time: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
-            previous_filter: lastQueryFilter,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          st.textContent = data.detail || "Could not process request.";
-          return;
-        }
-        if (data.intent === "query" && data.filter) {
-          lastQueryFilter = data.filter;
-        }
-        if (data.intent === "query" || data.intent === "should_i_buy" || data.intent === "recap" || data.intent === "udhaar" || data.intent === "goal") {
-          title.textContent = "Answer";
-          st.textContent = data.answer || data.message || "";
-          if (data.intent === "udhaar") loadUdhaarUI();
-          if (data.intent === "goal") loadGoalsUI();
-          if (data.audio_base64) {
-            const vp = document.getElementById("voice-tts-player");
-            vp.src = `data:audio/${data.audio_codec || "mp3"};base64,${data.audio_base64}`;
-            vp.classList.remove("hidden");
-            vp.play().catch(() => {});
-          }
-          return;
-        }
-        if (data.intent === "multi_entry") {
-          pendingMultiItems = data.items || [];
-          openSheet("sheet-type");
-          document.getElementById("q-name").value = raw;
-          document.getElementById("multi-confirm-list").innerHTML = pendingMultiItems.map(it =>
-            `<div class="row" style="justify-content:space-between; padding:4px 0; border-bottom:1px solid var(--border);">
-              <span><strong>${escHtml(it.name)}</strong> <span class="muted">(${escHtml(it.category)})</span></span>
-              <span style="font-variant-numeric:tabular-nums;">${it.entry_type === "income" ? "+" : ""}₹${it.amount}</span>
-            </div>`
-          ).join("");
-          document.getElementById("multi-confirm-box").classList.remove("hidden");
-          return;
-        }
         st.textContent = "";
-        closeAllSheets();
-        toggleAccountView(false);
-        renderBill(data.bill);
-        await refreshAfterBillMutation();
-        await loadMonthlyStats();
-        await loadBudgetsUI();
+        const now = new Date();
+        try {
+          await callSmartInputStream(
+            {
+              text: raw,
+              speak: speakReply,
+              date: now.toISOString().slice(0, 10),
+              time: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
+              previous_filter: lastQueryFilter,
+            },
+            (delta) => {
+              title.textContent = "Answer";
+              st.textContent += delta;
+            },
+            (b64, codec) => enqueueAudio(vp, b64, codec),
+            async (data) => {
+              if (data.intent === "query" && data.filter) lastQueryFilter = data.filter;
+              if (data.intent === "query" || data.intent === "should_i_buy" || data.intent === "recap" || data.intent === "udhaar" || data.intent === "goal") {
+                title.textContent = "Answer";
+                if (!st.textContent) st.textContent = data.answer || data.message || "";
+                if (data.intent === "udhaar") loadUdhaarUI();
+                if (data.intent === "goal") loadGoalsUI();
+                return;
+              }
+              if (data.intent === "multi_entry") {
+                pendingMultiItems = data.items || [];
+                openSheet("sheet-type");
+                document.getElementById("q-name").value = raw;
+                document.getElementById("multi-confirm-list").innerHTML = pendingMultiItems.map(it =>
+                  `<div class="row" style="justify-content:space-between; padding:4px 0; border-bottom:1px solid var(--border);">
+                    <span><strong>${escHtml(it.name)}</strong> <span class="muted">(${escHtml(it.category)})</span></span>
+                    <span style="font-variant-numeric:tabular-nums;">${it.entry_type === "income" ? "+" : ""}₹${it.amount}</span>
+                  </div>`
+                ).join("");
+                document.getElementById("multi-confirm-box").classList.remove("hidden");
+                return;
+              }
+              st.textContent = "";
+              closeAllSheets();
+              toggleAccountView(false);
+              renderBill(data.bill);
+              await refreshAfterBillMutation();
+              await loadMonthlyStats();
+              await loadBudgetsUI();
+            }
+          );
+        } catch (err) {
+          st.textContent = err.message || "Could not process request.";
+        }
       });
     }
 

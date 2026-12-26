@@ -1,4 +1,4 @@
-"""Shared Sarvam AI HTTP client helpers."""
+"""Shared Sarvam AI HTTP client helpers with connection pooling."""
 
 from __future__ import annotations
 
@@ -6,6 +6,27 @@ import os
 from typing import Any
 
 import httpx
+
+_SHARED_CLIENT: httpx.AsyncClient | None = None
+
+
+def get_shared_http_client() -> httpx.AsyncClient:
+    """Return a reusable AsyncClient so TLS/HTTP2 connections stay open across Sarvam calls."""
+    global _SHARED_CLIENT
+    if _SHARED_CLIENT is None or _SHARED_CLIENT.is_closed:
+        _SHARED_CLIENT = httpx.AsyncClient(
+            timeout=httpx.Timeout(35.0, connect=10.0),
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        )
+    return _SHARED_CLIENT
+
+
+async def close_shared_http_client() -> None:
+    """Close the shared AsyncClient cleanly on app shutdown."""
+    global _SHARED_CLIENT
+    if _SHARED_CLIENT is not None and not _SHARED_CLIENT.is_closed:
+        await _SHARED_CLIENT.aclose()
+    _SHARED_CLIENT = None
 
 
 class SarvamAPIError(Exception):
