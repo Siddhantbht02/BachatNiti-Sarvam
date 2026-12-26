@@ -791,6 +791,26 @@ def test_ask_recap_multi_should_i_buy_budgets_alerts_and_statement(tmp_path, mon
         )
         assert pref_res.status_code == 200
         assert pref_res.json()["preferred_language"] == "ta-IN"
+
+        # 9. Unified /api/smart-input routing (entry vs query vs should_i_buy vs multi_entry)
+        s_query = client.post("/api/smart-input", json={"text": "Is mahine chai pe kitna gaya?"})
+        assert s_query.status_code == 200
+        assert s_query.json()["intent"] == "query"
+        assert s_query.json()["stats"]["total_amount"] == 60.0
+
+        s_buy = client.post("/api/smart-input", json={"text": "Should I buy chocolate cake for 250?"})
+        assert s_buy.status_code == 200
+        assert s_buy.json()["intent"] == "should_i_buy"
+
+        s_multi = client.post("/api/smart-input", json={"text": "Chai 20, auto 60, lunch 150"})
+        assert s_multi.status_code == 200
+        assert s_multi.json()["intent"] == "multi_entry"
+        assert len(s_multi.json()["items"]) == 3
+
+        s_entry = client.post("/api/smart-input", json={"text": "120 samosa from canteen"})
+        assert s_entry.status_code == 200
+        assert s_entry.json()["intent"] == "entry"
+        assert s_entry.json()["bill"]["computed_total"] == 120.0
     finally:
         app.dependency_overrides.clear()
 
@@ -1283,5 +1303,25 @@ def test_ask_recap_multi_should_i_buy_budgets_alerts_and_statement(tmp_path, mon
         )
         assert pref_res.status_code == 200
         assert pref_res.json()["preferred_language"] == "ta-IN"
+
+        # 9. Unified /api/smart-input routing (entry vs query vs should_i_buy vs multi_entry)
+        s_query = client.post("/api/smart-input", json={"text": "Is mahine chai pe kitna gaya?"})
+        assert s_query.status_code == 200
+        assert s_query.json()["intent"] == "query"
+        assert s_query.json()["stats"]["total_amount"] == 60.0
+
+        s_buy = client.post("/api/smart-input", json={"text": "Should I buy chocolate cake for 250?"})
+        assert s_buy.status_code == 200
+        assert s_buy.json()["intent"] == "should_i_buy"
+
+        s_multi = client.post("/api/smart-input", json={"text": "Chai 20, auto 60, lunch 150"})
+        assert s_multi.status_code == 200
+        assert s_multi.json()["intent"] == "multi_entry"
+        assert len(s_multi.json()["items"]) == 3
+
+        s_entry = client.post("/api/smart-input", json={"text": "120 samosa from canteen"})
+        assert s_entry.status_code == 200
+        assert s_entry.json()["intent"] == "entry"
+        assert s_entry.json()["bill"]["computed_total"] == 120.0
     finally:
         app.dependency_overrides.clear()

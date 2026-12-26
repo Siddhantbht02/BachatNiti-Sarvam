@@ -1911,3 +1911,260 @@ async def translate_ui_batch(
         except Exception:
             out.append(txt)
     return {"translations": out, "target_language_code": body.target_language_code}
+
+
+class SmartInputRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+    speak: bool = False
+    language_code: str | None = None
+    date: str = ""
+    time: str = ""
+    compare_with_bill_id: int | None = None
+
+
+def _heuristic_smart_intent(text: str) -> str:
+    import re
+
+    low = f" {text.strip().lower()} "
+    if any(
+        k in low
+        for k in (
+            "should i buy",
+            "can i buy",
+            "worth buying",
+            "kharidu",
+            "lena chahiye",
+            "lu kya",
+        )
+    ):
+        return "should_i_buy"
+    if any(k in low for k in ("recap", "weekly summary", "monthly summary")):
+        return "recap"
+    if text.strip().endswith("?") or any(
+        k in low
+        for k in (
+            " kitna ",
+            " how much ",
+            " how many ",
+            " what did i spend ",
+            " total spent ",
+            " pe kitna ",
+            " par kitna ",
+            " batao ",
+            " bata ",
+            " kharch ",
+        )
+    ):
+        return "query"
+    nums = re.findall(r"\d[\d,]*(?:\.\d+)?", text)
+    if len(nums) >= 2 and re.search(r"[,;\n]|\band\b", text, flags=re.IGNORECASE):
+        return "multi_entry"
+    return "entry"
+
+
+@app.post("/api/smart-input")
+async def smart_input(
+    body: SmartInputRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Automatically classify voice/text as entry, multi-entry, query, recap, or should-i-buy."""
+    import re
+
+    raw = body.text.strip()
+    intent = _heuristic_smart_intent(raw)
+
+    if os.getenv("SARVAM_API_KEY", "").strip() and intent == "entry":
+        try:
+            cls_prompt = (
+                "Classify the user's message into ONE word: "
+                "'entry' (logging an expense or income), 'multi_entry' (multiple expenses in one sentence), "
+                "'query' (asking about past spending), 'recap' (asking for a summary), or 'should_i_buy'. "
+                "Reply with ONLY that single word."
+            )
+            res_cls = (
+                await chat_completion(
+                    [{"role": "system", "content": cls_prompt}, {"role": "user", "content": raw}],
+                    temperature=0.0,
+                    max_tokens=16,
+                )
+            ).strip().lower()
+            if res_cls in {"entry", "multi_entry", "query", "recap", "should_i_buy"}:
+                intent = res_cls
+        except Exception:
+            pass
+
+    if intent == "should_i_buy":
+        m = re.search(r"(\d[\d,]*(?:\.\d+)?)", raw)
+        price = float(m.group(1).replace(",", "")) if m else 0.0
+        item = re.sub(r"(\d[\d,]*(?:\.\d+)?)", " ", raw)
+        item = re.sub(
+            r"\b(should|i|buy|can|this|for|at|rupees|ruppees|rs|inr|kya|main|kharidu|lena|chahiye)\b",
+            " ",
+            item,
+            flags=re.IGNORECASE,
+        )
+        item = re.sub(r"[₹?]+", " ", item)
+        item = re.sub(r"\s+", " ", item).strip() or raw
+        if price <= 0:
+            raise HTTPException(status_code=400, detail="Include a price to check (e.g. Should I buy sneakers for 2500?).")
+        res = await should_i_buy(
+            ShouldIBuyRequest(item=item, price=price, speak=body.speak, language_code=body.language_code),
+            user=user,
+        )
+        return {"intent": "should_i_buy", **res, "answer": res["message"]}
+
+    if intent == "recap":
+        res = await spoken_recap(speak=body.speak, language_code=body.language_code, user=user)
+        return {"intent": "recap", **res, "answer": res["recap_text"]}
+
+    if intent == "query":
+        res = await ask_bachatniti(
+            AskRequest(question=raw, speak=body.speak, language_code=body.language_code),
+            user=user,
+        )
+        return {"intent": "query", **res}
+
+    if intent == "multi_entry":
+        res = await parse_multi_expenses(MultiExpenseParseRequest(text=raw), _user=user)
+        return {"intent": "multi_entry", **res}
+
+    bill = await quick_add_expense(
+        QuickExpenseRequest(
+            text=raw,
+            entry_type="auto",
+            date=body.date,
+            time=body.time,
+            compare_with_bill_id=body.compare_with_bill_id,
+        ),
+        user=user,
+    )
+    return {"intent": "entry", "bill": bill}
+
+
+class SmartInputRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+    speak: bool = False
+    language_code: str | None = None
+    date: str = ""
+    time: str = ""
+    compare_with_bill_id: int | None = None
+
+
+def _heuristic_smart_intent(text: str) -> str:
+    import re
+
+    low = f" {text.strip().lower()} "
+    if any(
+        k in low
+        for k in (
+            "should i buy",
+            "can i buy",
+            "worth buying",
+            "kharidu",
+            "lena chahiye",
+            "lu kya",
+        )
+    ):
+        return "should_i_buy"
+    if any(k in low for k in ("recap", "weekly summary", "monthly summary")):
+        return "recap"
+    if text.strip().endswith("?") or any(
+        k in low
+        for k in (
+            " kitna ",
+            " how much ",
+            " how many ",
+            " what did i spend ",
+            " total spent ",
+            " pe kitna ",
+            " par kitna ",
+            " batao ",
+            " bata ",
+            " kharch ",
+        )
+    ):
+        return "query"
+    nums = re.findall(r"\d[\d,]*(?:\.\d+)?", text)
+    if len(nums) >= 2 and re.search(r"[,;\n]|\band\b", text, flags=re.IGNORECASE):
+        return "multi_entry"
+    return "entry"
+
+
+@app.post("/api/smart-input")
+async def smart_input(
+    body: SmartInputRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Automatically classify voice/text as entry, multi-entry, query, recap, or should-i-buy."""
+    import re
+
+    raw = body.text.strip()
+    intent = _heuristic_smart_intent(raw)
+
+    if os.getenv("SARVAM_API_KEY", "").strip() and intent == "entry":
+        # Double-check ambiguous phrasing with Sarvam 105B
+        try:
+            cls_prompt = (
+                "Classify the user's message into ONE word: "
+                "'entry' (logging an expense or income), 'multi_entry' (multiple expenses in one sentence), "
+                "'query' (asking about past spending), 'recap' (asking for a summary), or 'should_i_buy'. "
+                "Reply with ONLY that single word."
+            )
+            res_cls = (
+                await chat_completion(
+                    [{"role": "system", "content": cls_prompt}, {"role": "user", "content": raw}],
+                    temperature=0.0,
+                    max_tokens=16,
+                )
+            ).strip().lower()
+            if res_cls in {"entry", "multi_entry", "query", "recap", "should_i_buy"}:
+                intent = res_cls
+        except Exception:
+            pass
+
+    if intent == "should_i_buy":
+        m = re.search(r"(\d[\d,]*(?:\.\d+)?)", raw)
+        price = float(m.group(1).replace(",", "")) if m else 0.0
+        item = re.sub(r"(\d[\d,]*(?:\.\d+)?)", " ", raw)
+        item = re.sub(
+            r"\b(should|i|buy|can|this|for|at|rupees|ruppees|rs|inr|kya|main|kharidu|lena|chahiye)\b",
+            " ",
+            item,
+            flags=re.IGNORECASE,
+        )
+        item = re.sub(r"[₹?]+", " ", item)
+        item = re.sub(r"\s+", " ", item).strip() or raw
+        if price <= 0:
+            raise HTTPException(status_code=400, detail="Include a price to check (e.g. Should I buy sneakers for 2500?).")
+        res = await should_i_buy(
+            ShouldIBuyRequest(item=item, price=price, speak=body.speak, language_code=body.language_code),
+            user=user,
+        )
+        return {"intent": "should_i_buy", **res, "answer": res["message"]}
+
+    if intent == "recap":
+        res = await spoken_recap(speak=body.speak, language_code=body.language_code, user=user)
+        return {"intent": "recap", **res, "answer": res["recap_text"]}
+
+    if intent == "query":
+        res = await ask_bachatniti(
+            AskRequest(question=raw, speak=body.speak, language_code=body.language_code),
+            user=user,
+        )
+        return {"intent": "query", **res}
+
+    if intent == "multi_entry":
+        res = await parse_multi_expenses(MultiExpenseParseRequest(text=raw), _user=user)
+        return {"intent": "multi_entry", **res}
+
+    bill = await quick_add_expense(
+        QuickExpenseRequest(
+            text=raw,
+            entry_type="auto",
+            date=body.date,
+            time=body.time,
+            compare_with_bill_id=body.compare_with_bill_id,
+        ),
+        user=user,
+    )
+    return {"intent": "entry", "bill": bill}

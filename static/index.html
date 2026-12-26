@@ -793,27 +793,6 @@
           </div>
         </section>
 
-        <!-- Ask BachatNiti & Spoken Recap -->
-        <section id="ask-card" class="card" style="padding: 14px 18px;">
-          <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
-            <h2 style="margin: 0; font-size: 1rem;" id="ask-title">Ask BachatNiti</h2>
-            <button type="button" class="secondary" style="padding: 4px 10px; min-height: 30px; font-size: 0.78rem;" onclick="playSpokenRecap(this)">30s Recap</button>
-          </div>
-          <form onsubmit="event.preventDefault(); askBachatNiti(false, document.getElementById('ask-btn'));" class="row" style="gap: 8px;">
-            <input id="ask-input" placeholder="e.g. Is mahine chai pe kitna gaya?" style="flex: 1; min-width: 150px;" />
-            <button type="button" class="secondary" style="min-height: 40px; padding: 8px 10px;" aria-label="Ask by voice" title="Ask by voice" onclick="recordVoiceForInput('ask-input', this, () => askBachatNiti(true, document.getElementById('ask-btn')))">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-                <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8" />
-              </svg>
-            </button>
-            <button id="ask-btn" type="submit" style="min-height: 40px;">Ask</button>
-            <button type="button" class="secondary" style="min-height: 40px;" aria-label="Ask and speak" title="Speak reply" onclick="askBachatNiti(true, this)">Speak</button>
-          </form>
-          <div id="ask-reply" class="status-line" style="margin-top: 8px; color: var(--text);"></div>
-          <audio id="tts-player" controls class="hidden" style="width: 100%; margin-top: 8px; height: 36px;"></audio>
-        </section>
-
         <!-- Monthly Stats -->
         <section id="monthly-stats-card" class="card">
           <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
@@ -849,31 +828,14 @@
           <div id="upload-status" class="status-line" role="status" aria-live="polite"></div>
         </section>
 
-        <!-- Smart Coach & Tools (Should I Buy, Budgets, Alerts) -->
+        <!-- Smart Coach & Tools (Budgets, Alerts) -->
         <section id="coach-card" class="card">
           <div class="row" style="gap: 8px; margin-bottom: 12px; flex-wrap: wrap;">
-            <button type="button" class="coach-tab-btn" id="tab-btn-buy" onclick="switchCoachTab('buy')">Should I Buy?</button>
-            <button type="button" class="coach-tab-btn secondary" id="tab-btn-budgets" onclick="switchCoachTab('budgets')">Budgets</button>
+            <button type="button" class="coach-tab-btn" id="tab-btn-budgets" onclick="switchCoachTab('budgets')">Budgets</button>
             <button type="button" class="coach-tab-btn secondary" id="tab-btn-alerts" onclick="switchCoachTab('alerts')">Alerts</button>
           </div>
 
-          <div id="coach-tab-buy">
-            <form onsubmit="event.preventDefault(); checkShouldIBuy(false, document.getElementById('buy-check-btn'));" class="row" style="gap: 8px;">
-              <input id="buy-item" placeholder="Item or say: Sneakers 2500" style="flex: 2; min-width: 130px;" />
-              <input id="buy-price" type="number" step="0.01" placeholder="₹ Price" style="flex: 1; min-width: 85px;" />
-              <button type="button" class="secondary" style="min-height: 40px; padding: 8px 10px;" aria-label="Speak item and price" title="Speak item and price" onclick="recordVoiceForInput('buy-item', this, parseAndCheckBuyVoice)">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-                  <path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8" />
-                </svg>
-              </button>
-              <button id="buy-check-btn" type="submit">Check</button>
-              <button type="button" class="secondary" onclick="checkShouldIBuy(true, this)">Speak</button>
-            </form>
-            <div id="buy-result" class="status-line" style="margin-top: 8px; color: var(--text);"></div>
-          </div>
-
-          <div id="coach-tab-budgets" class="hidden">
+          <div id="coach-tab-budgets">
             <form onsubmit="event.preventDefault(); saveBudgetUI(document.getElementById('bud-save-btn'));" class="row" style="gap: 8px; margin-bottom: 10px;">
               <input id="bud-cat" placeholder="Category (e.g. dessert)" style="flex: 1; min-width: 120px;" />
               <input id="bud-limit" type="number" step="1" placeholder="Monthly ₹ limit" style="flex: 1; min-width: 110px;" />
@@ -1124,17 +1086,17 @@
   <!-- Sheet Backdrop -->
   <div id="sheet-backdrop" class="sheet-backdrop" onclick="closeAllSheets()"></div>
 
-  <!-- Bottom Sheet 1: Type Expense / Income -->
-  <div id="sheet-type" class="bottom-sheet" role="dialog" aria-modal="true" aria-label="Type Expense or Income">
+  <!-- Bottom Sheet 1: Smart Type (Expense, Income, Query, or Should I Buy?) -->
+  <div id="sheet-type" class="bottom-sheet" role="dialog" aria-modal="true" aria-label="Type Expense, Income or Question">
     <div class="bottom-sheet-inner">
       <div class="sheet-head">
-        <h2 style="margin: 0;">Type Expense / Income</h2>
+        <h2 style="margin: 0;">Type Entry or Ask</h2>
         <button type="button" class="secondary" onclick="closeAllSheets()">Close</button>
       </div>
       <form onsubmit="event.preventDefault(); quickAddExpense(document.getElementById('q-submit-btn'));">
         <div style="margin-bottom: 12px;">
-          <label for="q-name">Just type what you spent or received (one or multiple)</label>
-          <input id="q-name" placeholder="e.g. 500 rupees brownie from bakery OR Chai 20, auto 60, lunch 150" />
+          <label for="q-name">Log an expense/income OR ask a question</label>
+          <input id="q-name" placeholder="e.g. 500 brownie from bakery OR Is mahine chai pe kitna gaya?" />
         </div>
         <div id="multi-confirm-box" class="hidden" style="margin-bottom: 12px; padding: 10px; border: 1px solid var(--border);">
           <div style="font-weight: 600; margin-bottom: 6px;">Confirm split entries:</div>
@@ -1144,8 +1106,10 @@
             <button type="button" class="secondary" onclick="cancelMultiConfirm()">Cancel</button>
           </div>
         </div>
+        <div id="smart-type-reply" class="status-line" style="margin-bottom: 10px; color: var(--text);"></div>
+        <audio id="tts-player" controls class="hidden" style="width: 100%; margin-bottom: 10px; height: 36px;"></audio>
         <div class="row">
-          <button id="q-submit-btn" type="submit" style="flex: 1;">Save</button>
+          <button id="q-submit-btn" type="submit" style="flex: 1;">Go</button>
           <button type="button" class="secondary" onclick="runReplay('demo_bill_1', this)">Demo Bill 1</button>
           <button type="button" class="secondary" onclick="runReplay('demo_bill_2', this)">Demo Bill 2</button>
         </div>
@@ -1195,14 +1159,15 @@
         <span class="wave-bar"></span><span class="wave-bar"></span><span class="wave-bar"></span>
       </div>
       <div style="margin-bottom: 12px;">
-        <label for="voice-transcript">Transcript (Hinglish, English, or Indian language)</label>
-        <input id="voice-transcript" placeholder="Speak e.g. Brownie 149" />
+        <label for="voice-transcript">Transcript (Entry, Question, or Should I Buy?)</label>
+        <input id="voice-transcript" placeholder="Speak e.g. Brownie 149 or Chai pe kitna gaya?" />
       </div>
       <div class="row">
         <button id="voice-stop-btn" type="button" class="secondary" onclick="stopVoiceSheetRecording()">Stop Recording</button>
-        <button id="voice-save-btn" type="button" style="flex: 1;" onclick="saveVoiceSheetExpense(this)">Save Expense</button>
+        <button id="voice-save-btn" type="button" style="flex: 1;" onclick="saveVoiceSheetExpense(this)">Submit</button>
       </div>
-      <div id="voice-status" class="status-line" role="status" aria-live="polite"></div>
+      <div id="voice-status" class="status-line" role="status" aria-live="polite" style="margin-top: 8px; color: var(--text);"></div>
+      <audio id="voice-tts-player" controls class="hidden" style="width: 100%; margin-top: 8px; height: 36px;"></audio>
     </div>
   </div>
 
@@ -1255,7 +1220,7 @@
     }
 
     function switchCoachTab(tab) {
-      for (const name of ["buy", "budgets", "alerts"]) {
+      for (const name of ["budgets", "alerts"]) {
         document.getElementById(`coach-tab-${name}`).classList.toggle("hidden", name !== tab);
         document.getElementById(`tab-btn-${name}`).className = name === tab ? "coach-tab-btn" : "coach-tab-btn secondary";
       }
@@ -2232,11 +2197,11 @@
           const data = await res.json();
           if (data.transcript) {
             document.getElementById("voice-transcript").value = data.transcript;
-            title.textContent = "Review & Save";
-            st.textContent = "Tap Save Expense to log and auto-categorise.";
+            title.textContent = "Processing...";
+            await saveVoiceSheetExpense(document.getElementById("voice-save-btn"), true);
           } else {
             title.textContent = "Could not transcribe";
-            st.textContent = "Type your expense above or try again.";
+            st.textContent = "Type your expense or question above and tap Submit.";
           }
         };
         activeRecorder.start();
@@ -2255,37 +2220,63 @@
       }
     }
 
-    async function saveVoiceSheetExpense(btn) {
+    async function saveVoiceSheetExpense(btn, speakReply = true) {
       const raw = document.getElementById("voice-transcript").value.trim();
       const st = document.getElementById("voice-status");
+      const title = document.getElementById("voice-sheet-title");
       if (!raw) {
-        st.textContent = "Say or type an expense first (e.g. Brownie 149).";
-        return;
-      }
-      const match = raw.match(/(\d+(?:\.\d+)?)/);
-      const amount = match ? Number(match[1]) : 0;
-      const name = raw.replace(/(\d+(?:\.\d+)?)/, "").trim() || raw;
-      if (amount <= 0) {
-        st.textContent = "Include an amount (e.g. Brownie 149).";
+        st.textContent = "Say or type an entry or question first.";
         return;
       }
       await withBusy(btn, async () => {
-        const res = await fetch("/expenses", {
+        st.textContent = "Understanding your request...";
+        const now = new Date();
+        const res = await fetch("/api/smart-input", {
           method: "POST",
           headers: authHeaders(true),
           body: JSON.stringify({
-            merchant: "Voice Expense",
-            date: new Date().toISOString().slice(0, 10),
-            time: new Date().toTimeString().slice(0, 5),
-            items: [{ name, amount, quantity: 1 }],
+            text: raw,
+            speak: speakReply,
+            date: now.toISOString().slice(0, 10),
+            time: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
           }),
         });
-        const bill = await res.json();
+        const data = await res.json();
+        if (!res.ok) {
+          st.textContent = data.detail || "Could not process request.";
+          return;
+        }
+        if (data.intent === "query" || data.intent === "should_i_buy" || data.intent === "recap") {
+          title.textContent = "Answer";
+          st.textContent = data.answer || data.message || "";
+          if (data.audio_base64) {
+            const vp = document.getElementById("voice-tts-player");
+            vp.src = `data:audio/${data.audio_codec || "mp3"};base64,${data.audio_base64}`;
+            vp.classList.remove("hidden");
+            vp.play().catch(() => {});
+          }
+          return;
+        }
+        if (data.intent === "multi_entry") {
+          pendingMultiItems = data.items || [];
+          openSheet("sheet-type");
+          document.getElementById("q-name").value = raw;
+          document.getElementById("multi-confirm-list").innerHTML = pendingMultiItems.map(it =>
+            `<div class="row" style="justify-content:space-between; padding:4px 0; border-bottom:1px solid var(--border);">
+              <span><strong>${escHtml(it.name)}</strong> <span class="muted">(${escHtml(it.category)})</span></span>
+              <span style="font-variant-numeric:tabular-nums;">${it.entry_type === "income" ? "+" : ""}₹${it.amount}</span>
+            </div>`
+          ).join("");
+          document.getElementById("multi-confirm-box").classList.remove("hidden");
+          return;
+        }
+        st.textContent = "";
         closeAllSheets();
         toggleAccountView(false);
-        renderBill(bill);
-        await loadSummary();
-        await loadRecentBills();
+        renderBill(data.bill);
+        await refreshAfterBillMutation();
+        await loadMonthlyStats();
+        await loadBudgetsUI();
       });
     }
 
@@ -2724,61 +2715,54 @@
     async function quickAddExpense(btn) {
       await withBusy(btn, async () => {
         const text = document.getElementById("q-name").value.trim();
+        const replyEl = document.getElementById("smart-type-reply");
         const status = document.getElementById("upload-status");
+        replyEl.textContent = "";
         if (!text) {
-          status.textContent = "Type what you spent or received (e.g. 500 rupees brownie bought from bakery).";
+          replyEl.textContent = "Type an expense/income OR ask a question.";
           return;
         }
-        // Check if multiple expenses in one sentence (comma, semicolon, or ' and ' with multiple numbers)
-        const numMatches = text.match(/\d[\d,]*(?:\.\d+)?/g) || [];
-        if (numMatches.length >= 2 && /[,;\n]|\band\b/i.test(text)) {
-          const splitRes = await fetch("/api/expenses/parse-multi", {
-            method: "POST",
-            headers: authHeaders(true),
-            body: JSON.stringify({ text }),
-          });
-          if (splitRes.ok) {
-            const splitData = await splitRes.json();
-            pendingMultiItems = splitData.items || [];
-            document.getElementById("multi-confirm-list").innerHTML = pendingMultiItems.map(it =>
-              `<div class="row" style="justify-content:space-between; padding:4px 0; border-bottom:1px solid var(--border);">
-                <span><strong>${escHtml(it.name)}</strong> <span class="muted">(${escHtml(it.category)})</span></span>
-                <span style="font-variant-numeric:tabular-nums;">${it.entry_type === "income" ? "+" : ""}₹${it.amount}</span>
-              </div>`
-            ).join("");
-            document.getElementById("multi-confirm-box").classList.remove("hidden");
-            return;
-          }
-        }
-
-        status.textContent = "Saving & auto-categorising...";
         const cmpVal = document.getElementById("compare-bill-select").value;
         const now = new Date();
-        const payload = {
-          text,
-          entry_type: "auto",
-          date: now.toISOString().slice(0, 10),
-          time: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
-          compare_with_bill_id: cmpVal ? Number(cmpVal) : null,
-        };
-        const res = await fetch("/expenses", {
+        const res = await fetch("/api/smart-input", {
           method: "POST",
           headers: authHeaders(true),
-          body: JSON.stringify(payload),
+          body: JSON.stringify({
+            text,
+            speak: false,
+            date: now.toISOString().slice(0, 10),
+            time: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
+            compare_with_bill_id: cmpVal ? Number(cmpVal) : null,
+          }),
         });
-        const bill = await res.json();
+        const data = await res.json();
         if (!res.ok) {
-          status.textContent = bill.detail || "Could not save entry. Include an amount > 0.";
+          replyEl.textContent = data.detail || "Could not process request.";
+          return;
+        }
+        if (data.intent === "query" || data.intent === "should_i_buy" || data.intent === "recap") {
+          replyEl.textContent = data.answer || data.message || "";
+          if (data.audio_base64) playAudioBase64(data.audio_base64, data.audio_codec);
+          return;
+        }
+        if (data.intent === "multi_entry") {
+          pendingMultiItems = data.items || [];
+          document.getElementById("multi-confirm-list").innerHTML = pendingMultiItems.map(it =>
+            `<div class="row" style="justify-content:space-between; padding:4px 0; border-bottom:1px solid var(--border);">
+              <span><strong>${escHtml(it.name)}</strong> <span class="muted">(${escHtml(it.category)})</span></span>
+              <span style="font-variant-numeric:tabular-nums;">${it.entry_type === "income" ? "+" : ""}₹${it.amount}</span>
+            </div>`
+          ).join("");
+          document.getElementById("multi-confirm-box").classList.remove("hidden");
           return;
         }
         status.textContent = "";
         document.getElementById("q-name").value = "";
         closeAllSheets();
         toggleAccountView(false);
-        renderBill(bill);
-        await loadSummary();
-        await loadRecentBills();
-        await loadAllBillsPage();
+        renderBill(data.bill);
+        await refreshAfterBillMutation();
+        await loadMonthlyStats();
         await loadBudgetsUI();
       });
     }
@@ -2870,7 +2854,7 @@
     }
 
     function switchCoachTab(tab) {
-      for (const name of ["buy", "budgets", "alerts"]) {
+      for (const name of ["budgets", "alerts"]) {
         document.getElementById(`coach-tab-${name}`).classList.toggle("hidden", name !== tab);
         document.getElementById(`tab-btn-${name}`).className = name === tab ? "coach-tab-btn" : "coach-tab-btn secondary";
       }
