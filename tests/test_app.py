@@ -696,6 +696,15 @@ def test_bulk_delete_and_unmerge_bills(tmp_path, monkeypatch) -> None:
         assert del_all.status_code == 200
         assert del_all.json()["deleted"] == 2
         assert client.get("/bills").json()["bills"] == []
+
+        # Natural-text expense with merchant ("from bakery") & typo ("ruppees ... baught")
+        nat = client.post("/expenses", json={"text": "500 ruppees brownie baught from bakery"})
+        assert nat.status_code == 200
+        nat_data = nat.json()
+        assert nat_data["entry_type"] == "expense"
+        assert nat_data["merchant"] == "Bakery"
+        assert nat_data["computed_total"] == 500.0
+        assert nat_data["items"][0]["name"] == "Brownie"
     finally:
         app.dependency_overrides.clear()
 
@@ -1093,5 +1102,14 @@ def test_bulk_delete_and_unmerge_bills(tmp_path, monkeypatch) -> None:
         assert del_all.status_code == 200
         assert del_all.json()["deleted"] == 2
         assert client.get("/bills").json()["bills"] == []
+
+        # Natural-text expense with merchant ("from bakery") & typo ("ruppees ... baught")
+        nat = client.post("/expenses", json={"text": "500 ruppees brownie baught from bakery"})
+        assert nat.status_code == 200
+        nat_data = nat.json()
+        assert nat_data["entry_type"] == "expense"
+        assert nat_data["merchant"] == "Bakery"
+        assert nat_data["computed_total"] == 500.0
+        assert nat_data["items"][0]["name"] == "Brownie"
     finally:
         app.dependency_overrides.clear()

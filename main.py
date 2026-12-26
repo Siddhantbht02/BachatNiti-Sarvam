@@ -1081,8 +1081,15 @@ def _parse_quick_text_entry(text: str, explicit_type: str = "auto") -> dict[str,
     cleaned = raw
     if amt_match:
         cleaned = (cleaned[: amt_match.start()] + " " + cleaned[amt_match.end() :]).strip()
+
+    merchant_match = re.search(r"\b(?:from|at)\s+([a-zA-Z0-9 &'._-]+)$", cleaned, flags=re.IGNORECASE)
+    extracted_merchant = ""
+    if merchant_match:
+        extracted_merchant = merchant_match.group(1).strip(" ,.-").title()
+        cleaned = cleaned[: merchant_match.start()].strip()
+
     cleaned = re.sub(
-        r"\b(today|got|god|received|credited|earned|spent|paid|bought|for|on|of|rs|inr|my|i)\b",
+        r"\b(today|got|god|received|credited|earned|spent|paid|bought|baught|purchased|rupees|ruppees|rupee|rs|inr|for|on|of|from|at|my|i)\b",
         " ",
         cleaned,
         flags=re.IGNORECASE,
@@ -1093,6 +1100,7 @@ def _parse_quick_text_entry(text: str, explicit_type: str = "auto") -> dict[str,
 
     return {
         "name": label,
+        "merchant": extracted_merchant or label,
         "amount": amount,
         "entry_type": entry_type,
         "has_today": "today" in raw.lower(),
@@ -1118,8 +1126,8 @@ async def quick_add_expense(
         entry_type = parsed_text["entry_type"]
         raw_items = [{"name": parsed_text["name"], "quantity": 1, "amount": parsed_text["amount"], "category": "income" if entry_type == "income" else "other"}]
         if merchant in {"", "Quick Expense"}:
-            merchant = parsed_text["name"]
-        if not date and parsed_text["has_today"]:
+            merchant = parsed_text["merchant"]
+        if not date:
             date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     else:
         if not raw_items:

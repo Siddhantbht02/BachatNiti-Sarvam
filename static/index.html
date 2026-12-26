@@ -1054,38 +1054,12 @@
         <button type="button" class="secondary" onclick="closeAllSheets()">Close</button>
       </div>
       <form onsubmit="event.preventDefault(); quickAddExpense(document.getElementById('q-submit-btn'));">
-        <div style="margin-bottom: 10px;">
-          <label for="q-name">Expense or Income (type naturally)</label>
-          <input id="q-name" placeholder="e.g. today got 20000 salary or Milk 120" />
-        </div>
-        <div class="grid-form" style="margin-bottom: 12px;">
-          <div>
-            <label for="q-amount">Amount (₹)</label>
-            <input id="q-amount" type="number" step="0.01" placeholder="Optional if in text" />
-          </div>
-          <div>
-            <label for="q-entry-type">Type</label>
-            <select id="q-entry-type">
-              <option value="auto">Auto-detect</option>
-              <option value="expense">Expense</option>
-              <option value="income">Income (+₹)</option>
-            </select>
-          </div>
-          <div>
-            <label for="q-merchant">Source / Merchant</label>
-            <input id="q-merchant" placeholder="e.g. Blinkit / Salary" />
-          </div>
-          <div>
-            <label for="q-date">Date</label>
-            <input id="q-date" type="date" />
-          </div>
-          <div>
-            <label for="q-time">Time (HH:MM)</label>
-            <input id="q-time" placeholder="23:10" />
-          </div>
+        <div style="margin-bottom: 12px;">
+          <label for="q-name">Just type what you spent or received</label>
+          <input id="q-name" placeholder="e.g. 500 rupees brownie bought from bakery" />
         </div>
         <div class="row">
-          <button id="q-submit-btn" type="submit" style="flex: 1;">Save Entry</button>
+          <button id="q-submit-btn" type="submit" style="flex: 1;">Save</button>
           <button type="button" class="secondary" onclick="runReplay('demo_bill_1', this)">Demo Bill 1</button>
           <button type="button" class="secondary" onclick="runReplay('demo_bill_2', this)">Demo Bill 2</button>
         </div>
@@ -1255,9 +1229,6 @@
       if (signedIn) {
         badge.classList.add("hidden");
         switchView("home");
-        if (!document.getElementById("q-date").value) {
-          document.getElementById("q-date").value = new Date().toISOString().slice(0, 10);
-        }
         await loadSummary();
         await loadMonthlyStats();
         await loadNamedBills();
@@ -2051,14 +2022,7 @@
         });
         const data = await res.json();
         if (data.transcript) {
-          const text = data.transcript.trim();
-          if (parseAmount) {
-            const match = text.match(/(\d+(?:\.\d+)?)/);
-            if (match && !document.getElementById("q-amount").value) {
-              document.getElementById("q-amount").value = match[1];
-            }
-          }
-          document.getElementById(inputId).value = text;
+          document.getElementById(inputId).value = data.transcript.trim();
         }
         labelEl.textContent = origText;
         btn.disabled = false;
@@ -2425,28 +2389,22 @@
 
     async function quickAddExpense(btn) {
       await withBusy(btn, async () => {
-        const name = document.getElementById("q-name").value.trim();
-        const amount = Number(document.getElementById("q-amount").value || 0);
-        const entryType = document.getElementById("q-entry-type").value;
+        const text = document.getElementById("q-name").value.trim();
         const status = document.getElementById("upload-status");
-        if (!name) {
-          status.textContent = "Enter an expense or income description (e.g. today got 20000 salary).";
+        if (!text) {
+          status.textContent = "Type what you spent or received (e.g. 500 rupees brownie bought from bakery).";
           return;
         }
         status.textContent = "Saving & auto-categorising...";
         const cmpVal = document.getElementById("compare-bill-select").value;
+        const now = new Date();
         const payload = {
-          merchant: document.getElementById("q-merchant").value.trim() || "Quick Expense",
-          date: document.getElementById("q-date").value,
-          time: document.getElementById("q-time").value.trim(),
-          entry_type: entryType,
+          text,
+          entry_type: "auto",
+          date: now.toISOString().slice(0, 10),
+          time: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
           compare_with_bill_id: cmpVal ? Number(cmpVal) : null,
         };
-        if (amount > 0) {
-          payload.items = [{ name, amount, quantity: 1 }];
-        } else {
-          payload.text = name;
-        }
         const res = await fetch("/expenses", {
           method: "POST",
           headers: authHeaders(true),
@@ -2459,13 +2417,12 @@
         }
         status.textContent = "";
         document.getElementById("q-name").value = "";
-        document.getElementById("q-amount").value = "";
-        document.getElementById("q-entry-type").value = "auto";
         closeAllSheets();
         toggleAccountView(false);
         renderBill(bill);
         await loadSummary();
         await loadRecentBills();
+        await loadAllBillsPage();
       });
     }
 
