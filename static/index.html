@@ -828,29 +828,6 @@
           <div id="upload-status" class="status-line" role="status" aria-live="polite"></div>
         </section>
 
-        <!-- Smart Coach & Tools (Budgets, Alerts) -->
-        <section id="coach-card" class="card">
-          <div class="row" style="gap: 8px; margin-bottom: 12px; flex-wrap: wrap;">
-            <button type="button" class="coach-tab-btn" id="tab-btn-budgets" onclick="switchCoachTab('budgets')">Budgets</button>
-            <button type="button" class="coach-tab-btn secondary" id="tab-btn-alerts" onclick="switchCoachTab('alerts')">Alerts</button>
-          </div>
-
-          <div id="coach-tab-budgets">
-            <form onsubmit="event.preventDefault(); saveBudgetUI(document.getElementById('bud-save-btn'));" class="row" style="gap: 8px; margin-bottom: 10px;">
-              <input id="bud-cat" placeholder="Category (e.g. dessert)" style="flex: 1; min-width: 120px;" />
-              <input id="bud-limit" type="number" step="1" placeholder="Monthly ₹ limit" style="flex: 1; min-width: 110px;" />
-              <button id="bud-save-btn" type="submit">Set Limit</button>
-            </form>
-            <div id="budgets-nudges" class="status-line" style="margin-bottom: 8px; color: var(--warn);"></div>
-            <div id="budgets-list" class="muted">No category budgets set yet.</div>
-          </div>
-
-          <div id="coach-tab-alerts" class="hidden">
-            <div id="alerts-summary" class="muted" style="margin-bottom: 8px;">Checking repeat charges &amp; price rises...</div>
-            <div id="alerts-list"></div>
-          </div>
-        </section>
-
       <!-- Comparison Results (when compared against a saved bill) -->
       <section id="bill-compare-card" class="card hidden">
         <h2 id="bill-compare-title">Comparison vs Saved Bill</h2>
@@ -945,7 +922,7 @@
 
       </div>
 
-      <!-- REVIEWS VIEW (Opened from Top Bar Reviews button) -->
+      <!-- REVIEWS VIEW (Opened from Top Bar Bell icon: Pending Reviews + Alerts) -->
       <div id="reviews-view" class="hidden" style="display: grid; gap: 16px;">
         <section class="card">
           <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
@@ -953,6 +930,15 @@
             <span id="review-window-badge" class="badge">Daily review</span>
           </div>
           <div id="pending-reviews-list" class="muted">No items pending review.</div>
+        </section>
+
+        <section class="card" id="alerts-card">
+          <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+            <h2 style="margin: 0;">Subscription &amp; Price-Rise Alerts</h2>
+            <span id="alerts-count-badge" class="badge">0 alerts</span>
+          </div>
+          <div id="alerts-summary" class="muted" style="margin-bottom: 8px;">Checking repeat charges &amp; price rises...</div>
+          <div id="alerts-list"></div>
         </section>
       </div>
 
@@ -1043,6 +1029,17 @@
             </div>
           </div>
           <div id="recent-bills-box" style="margin-top: 14px;"></div>
+        </section>
+
+        <section class="card" id="account-budgets-card">
+          <h2 style="margin: 0 0 12px;">Category Budgets</h2>
+          <form onsubmit="event.preventDefault(); saveBudgetUI(document.getElementById('bud-save-btn'));" class="row" style="gap: 8px; margin-bottom: 10px;">
+            <input id="bud-cat" placeholder="Category (e.g. dessert)" style="flex: 1; min-width: 120px;" />
+            <input id="bud-limit" type="number" step="1" placeholder="Monthly ₹ limit" style="flex: 1; min-width: 110px;" />
+            <button id="bud-save-btn" type="submit">Set Limit</button>
+          </form>
+          <div id="budgets-nudges" class="status-line" style="margin-bottom: 8px; color: var(--warn);"></div>
+          <div id="budgets-list" class="muted">No category budgets set yet.</div>
         </section>
 
         <section class="card" style="margin-top: 24px; border-color: rgba(200, 48, 58, 0.4);">
@@ -1324,6 +1321,12 @@
       const data = await res.json();
       sumEl.textContent = data.summary || "";
       listEl.innerHTML = (data.explanations || []).map(e => `<div class="audit-item" style="padding:8px 10px;">${escHtml(e)}</div>`).join("");
+      const alertCount = (data.subscriptions || []).length + (data.price_rises || []).length;
+      const badge = document.getElementById("alerts-count-badge");
+      if (badge) {
+        badge.textContent = `${alertCount} ${alertCount === 1 ? "alert" : "alerts"}`;
+        badge.className = "badge " + (alertCount ? "warn" : "");
+      }
     }
 
     async function importStatementFromSheet(btn) {
@@ -1415,6 +1418,13 @@
       document.getElementById("account-btn").style.borderColor = view === "account" ? "var(--text)" : "";
       if (view === "bills") {
         loadAllBillsPage();
+      }
+      if (view === "reviews") {
+        loadPendingReviews();
+        loadAlertsUI();
+      }
+      if (view === "account") {
+        loadBudgetsUI();
       }
     }
 
@@ -2958,6 +2968,12 @@
       const data = await res.json();
       sumEl.textContent = data.summary || "";
       listEl.innerHTML = (data.explanations || []).map(e => `<div class="audit-item" style="padding:8px 10px;">${escHtml(e)}</div>`).join("");
+      const alertCount = (data.subscriptions || []).length + (data.price_rises || []).length;
+      const badge = document.getElementById("alerts-count-badge");
+      if (badge) {
+        badge.textContent = `${alertCount} ${alertCount === 1 ? "alert" : "alerts"}`;
+        badge.className = "badge " + (alertCount ? "warn" : "");
+      }
     }
 
     async function importStatementFromSheet(btn) {
