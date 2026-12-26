@@ -21,6 +21,7 @@ from auth import get_current_user, get_supabase_config, supabase_login, supabase
 from checks import (
     BUCKET_RULES,
     SUPPORTED_LANGUAGE_LIMITS,
+    _guess_category,
     build_searchable_name,
     classify_reason_and_propose_rule,
     compare_month_with_baseline,
@@ -34,9 +35,12 @@ from db import (
     create_bill,
     create_rule,
     delete_bills,
+    delete_budget,
     delete_learned_patterns,
     delete_user_data,
+    detect_subscriptions_and_price_rises,
     find_duplicate_bill,
+    find_matching_bill_for_statement_entry,
     get_active_rules,
     get_baseline,
     get_bill_with_details,
@@ -51,9 +55,11 @@ from db import (
     init_db,
     list_baselines,
     list_bills,
+    list_budgets_with_usage,
     list_learned_patterns,
     list_named_bills,
     merge_bills,
+    query_expenses_by_filter,
     record_learned_pattern,
     replace_rule_checks_for_bill,
     save_bill_name,
@@ -62,16 +68,21 @@ from db import (
     update_bill_items_and_totals,
     update_item_review_status,
     update_learned_pattern,
+    upsert_budget,
     upsert_user_preferences,
 )
 from fixtures.sample_bills import REPLAY_BILLS
 from sarvam import (
+    STATEMENT_SCHEMA,
     SarvamAPIError,
+    chat_completion,
     evaluate_prism,
     extract_document,
     get_extract_results,
     get_extract_status,
+    identify_language,
     submit_extract_job,
+    text_to_speech,
     transcribe_audio,
     translate_text,
 )
@@ -171,6 +182,7 @@ class PreferencesRequest(BaseModel):
     display_name: str | None = None
     age: int | None = Field(default=None, ge=1, le=120)
     spending_nickname: str | None = None
+    preferred_language: str | None = None
 
 
 class ReviewActionRequest(BaseModel):
@@ -686,6 +698,7 @@ async def update_preferences(
         display_name=body.display_name,
         age=body.age,
         spending_nickname=body.spending_nickname,
+        preferred_language=body.preferred_language,
     )
 
 
@@ -1318,3 +1331,583 @@ async def sarvam_translate(
         numerals_format=body.numerals_format,
         enable_preprocessing=body.enable_preprocessing,
     )
+
+
+# ---------------------------------------------------------------------------
+# AI Coach, Ask BachatNiti, Bulbul TTS, Budgets, Alerts & Statement Import
+# ---------------------------------------------------------------------------
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    speak: bool = False
+    language_code: str | None = None
+
+
+class TTSRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=2500)
+    language_code: str = "en-IN"
+    speaker: str | None = None
+
+
+class MultiExpenseParseRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+
+
+class ShouldIBuyRequest(BaseModel):
+    item: str = Field(min_length=1, max_length=200)
+    price: float = Field(gt=0)
+    category: str = ""
+    speak: bool = False
+    language_code: str | None = None
+
+
+class BudgetUpsertRequest(BaseModel):
+    category: str = Field(min_length=1, max_length=60)
+    monthly_limit: float = Field(gt=0)
+
+
+class TranslateUIRequest(BaseModel):
+    texts: list[str] = Field(min_length=1, max_length=40)
+    target_language_code: str = "hi-IN"
+
+
+def _heuristic_lang(text: str) -> str:
+    low = f" {text.lower()} "
+    if any("\u0900" <= ch <= "\u097f" for ch in text):
+        return "hi-IN"
+    if any(w in low for w in (" kitna ", " mahine ", " hafta ", " pe ", " kharch ", " gaya ", " mera ", " aaj ", " kal ")):
+        return "hi-IN"
+    return "en-IN"
+
+
+async def _detect_reply_language(text: str, user_id: str, explicit: str | None = None) -> str:
+    if explicit and explicit != "auto":
+        return explicit
+    prefs = get_user_preferences(user_id)
+    pref_lang = prefs.get("preferred_language") or "auto"
+    if pref_lang != "auto":
+        return pref_lang
+    if os.getenv("SARVAM_API_KEY", "").strip():
+        try:
+            lid = await identify_language(text)
+            code = lid.get("language_code") or lid.get("detected_language")
+            if code:
+                return str(code)
+        except Exception:
+            pass
+    return _heuristic_lang(text)
+
+
+def _extract_json_block(raw: str) -> Any:
+    import re
+
+    m = re.search(r"(\{[\s\S]*\}|\[[\s\S]*\])", raw)
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(1))
+    except json.JSONDecodeError:
+        return None
+
+
+def _heuristic_question_filter(question: str) -> dict[str, Any]:
+    import re
+
+    low = question.lower()
+    now_ym = datetime.now(timezone.utc).strftime("%Y-%m")
+    month = now_ym if any(k in low for k in ("this month", "is mahine", "mahine", "month")) else None
+    days = 7 if any(k in low for k in ("this week", "is hafte", "hafta", "week", "7 days")) else None
+    bucket = None
+    for b in ("Impulsive", "Luxury", "Essential"):
+        if b.lower() in low:
+            bucket = b
+            break
+    known_cats = ("grocery", "coffee", "dessert", "food_delivery", "shopping", "travel", "snacks", "chai")
+    category = None
+    item_query = None
+    for c in known_cats:
+        if c in low:
+            if c == "chai":
+                item_query = "chai"
+            else:
+                category = c
+            break
+    if not category and not item_query:
+        m = re.search(r"\b(?:on|pe|par|for)\s+([a-zA-Z]+)\b", low)
+        if m and m.group(1) not in {"this", "month", "week", "mahine", "it"}:
+            item_query = m.group(1)
+    return {
+        "category": category,
+        "item_query": item_query,
+        "merchant": None,
+        "month": month,
+        "bucket": bucket,
+        "days": days,
+    }
+
+
+@app.post("/api/ask")
+async def ask_bachatniti(
+    body: AskRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Ask BachatNiti: Sarvam 105B converts question to filter, DB does exact math, 105B words reply."""
+    user_id = str(user["id"])
+    lang = await _detect_reply_language(body.question, user_id, body.language_code)
+    filt = _heuristic_question_filter(body.question)
+    used_model = "heuristic"
+
+    if os.getenv("SARVAM_API_KEY", "").strip():
+        try:
+            now_ym = datetime.now(timezone.utc).strftime("%Y-%m")
+            sys_prompt = (
+                "Convert the user's expense question into a JSON filter with keys: "
+                "category (string or null), item_query (string or null), merchant (string or null), "
+                f"month (YYYY-MM or null, current month is {now_ym}), bucket (Essential|Luxury|Impulsive or null), "
+                "days (integer or null). Return ONLY valid JSON."
+            )
+            raw = await chat_completion(
+                [{"role": "system", "content": sys_prompt}, {"role": "user", "content": body.question}],
+                temperature=0.0,
+                max_tokens=200,
+            )
+            parsed_filt = _extract_json_block(raw)
+            if isinstance(parsed_filt, dict):
+                filt = parsed_filt
+                used_model = "sarvam-105b"
+        except Exception:
+            pass
+
+    stats = query_expenses_by_filter(
+        user_id=user_id,
+        category=filt.get("category"),
+        item_query=filt.get("item_query"),
+        merchant=filt.get("merchant"),
+        month=filt.get("month"),
+        bucket=filt.get("bucket"),
+        days=filt.get("days"),
+    )
+
+    target_desc = filt.get("item_query") or filt.get("category") or filt.get("merchant") or filt.get("bucket") or "expenses"
+    answer = f"You spent ₹{stats['total_amount']} on {target_desc} across {stats['match_count']} item(s)."
+    if lang.startswith("hi") and used_model == "heuristic":
+        answer = f"{target_desc} par total ₹{stats['total_amount']} kharch hua ({stats['match_count']} items)."
+
+    if os.getenv("SARVAM_API_KEY", "").strip():
+        try:
+            wording_prompt = (
+                f"You are BachatNiti. Reply in language {lang} in 1-2 short natural sentences using ONLY these exact "
+                f"database numbers (never recalculate): total_amount=₹{stats['total_amount']}, "
+                f"match_count={stats['match_count']}, bill_count={stats['bill_count']}, filter={json.dumps(filt)}."
+            )
+            worded = await chat_completion(
+                [{"role": "system", "content": wording_prompt}, {"role": "user", "content": body.question}],
+                temperature=0.2,
+                max_tokens=160,
+            )
+            if worded:
+                answer = worded
+                used_model = "sarvam-105b"
+        except Exception:
+            pass
+
+    tts_data = None
+    if body.speak and os.getenv("SARVAM_API_KEY", "").strip():
+        try:
+            tts_data = await text_to_speech(answer, language_code=lang)
+        except Exception:
+            tts_data = None
+
+    return {
+        "answer": answer,
+        "language_code": lang,
+        "filter": filt,
+        "stats": stats,
+        "source": used_model,
+        "audio_base64": tts_data["audio_base64"] if tts_data else "",
+        "audio_codec": tts_data["codec"] if tts_data else "",
+    }
+
+
+@app.post("/api/tts")
+async def speak_text(
+    body: TTSRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Generate speech audio via Sarvam Bulbul v4 Flash."""
+    lang = await _detect_reply_language(body.text, str(user["id"]), body.language_code)
+    return await text_to_speech(body.text, language_code=lang, speaker=body.speaker)
+
+
+@app.get("/api/recap")
+async def spoken_recap(
+    speak: bool = False,
+    language_code: str | None = None,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """30-second recap of spending, rules kept, and money not spent, optionally spoken via Bulbul v4 Flash."""
+    user_id = str(user["id"])
+    summary_data = get_summary(user_id)
+    ym = datetime.now(timezone.utc).strftime("%Y-%m")
+    monthly = get_monthly_stats(user_id, ym)
+    top_cat = monthly["by_category"][0]["category"] if monthly["by_category"] else "general items"
+    recap_text = (
+        f"Here is your BachatNiti recap. This month you spent ₹{monthly['total_spend']} across "
+        f"{monthly['bill_count']} bills, with {top_cat} as your top category, and earned ₹{monthly['total_income']}. "
+        f"Overall you kept {summary_data['rules_kept']} spending rules and saved about ₹{summary_data['estimated_not_spent']}."
+    )
+    lang = await _detect_reply_language(recap_text, user_id, language_code)
+    if lang != "en-IN" and os.getenv("SARVAM_API_KEY", "").strip():
+        try:
+            tr = await translate_text(recap_text, source_language_code="en-IN", target_language_code=lang)
+            recap_text = tr.get("translated_text") or recap_text
+        except Exception:
+            pass
+
+    tts_data = None
+    if speak and os.getenv("SARVAM_API_KEY", "").strip():
+        try:
+            tts_data = await text_to_speech(recap_text, language_code=lang)
+        except Exception:
+            tts_data = None
+
+    return {
+        "recap_text": recap_text,
+        "language_code": lang,
+        "audio_base64": tts_data["audio_base64"] if tts_data else "",
+        "audio_codec": tts_data["codec"] if tts_data else "",
+    }
+
+
+def _heuristic_split_multi_expenses(text: str) -> list[dict[str, Any]]:
+    import re
+
+    parts = [p.strip() for p in re.split(r"[,;\n]+|\band\b", text, flags=re.IGNORECASE) if p.strip()]
+    items: list[dict[str, Any]] = []
+    for part in parts:
+        parsed = _parse_quick_text_entry(part, "auto")
+        if parsed["amount"] > 0:
+            items.append(
+                {
+                    "name": parsed["name"],
+                    "amount": parsed["amount"],
+                    "category": "income" if parsed["entry_type"] == "income" else "other",
+                    "entry_type": parsed["entry_type"],
+                }
+            )
+    return items
+
+
+@app.post("/api/expenses/parse-multi")
+async def parse_multi_expenses(
+    body: MultiExpenseParseRequest,
+    _user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Split a multi-expense sentence like 'Chai 20, auto 60, lunch 150' into structured items to confirm."""
+    items = _heuristic_split_multi_expenses(body.text)
+    source = "heuristic"
+    if os.getenv("SARVAM_API_KEY", "").strip():
+        try:
+            prompt = (
+                "Split the user's expense text into a JSON array of objects with keys: "
+                "name (string), amount (number), category (string, e.g. tea, travel, food, grocery, coffee), "
+                "entry_type ('expense' or 'income'). Return ONLY a JSON array."
+            )
+            raw = await chat_completion(
+                [{"role": "system", "content": prompt}, {"role": "user", "content": body.text}],
+                temperature=0.0,
+                max_tokens=400,
+            )
+            parsed_arr = _extract_json_block(raw)
+            if isinstance(parsed_arr, list) and parsed_arr:
+                valid = [
+                    {
+                        "name": str(it.get("name") or "Item").strip(),
+                        "amount": float(it.get("amount") or 0),
+                        "category": str(it.get("category") or "other").strip().lower(),
+                        "entry_type": "income" if it.get("entry_type") == "income" else "expense",
+                    }
+                    for it in parsed_arr
+                    if float(it.get("amount") or 0) > 0
+                ]
+                if valid:
+                    items = valid
+                    source = "sarvam-105b"
+        except Exception:
+            pass
+
+    if not items:
+        raise HTTPException(status_code=400, detail="Could not find any expense items with amounts > 0.")
+    return {"items": items, "source": source}
+
+
+@app.post("/api/should-i-buy")
+async def should_i_buy(
+    body: ShouldIBuyRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Pre-purchase check: Prism + past patterns + remaining category budget, optionally spoken by Bulbul."""
+    user_id = str(user["id"])
+    ym = datetime.now(timezone.utc).strftime("%Y-%m")
+    cat = (body.category or _guess_category(body.item)).lower()
+    budgets = {b["category"]: b for b in list_budgets_with_usage(user_id, ym)}
+    budget_info = budgets.get(cat)
+    patterns = {p["item_pattern"]: p for p in list_learned_patterns(user_id)}
+    pat = patterns.get(body.item.strip().lower())
+
+    verdict = "Buy"
+    reason = f"₹{body.price} for {body.item} looks reasonable."
+    source = "heuristic"
+
+    if budget_info and budget_info["remaining"] < body.price:
+        verdict = "Skip"
+        reason = f"Exceeds your remaining {cat} budget (₹{budget_info['remaining']} left of ₹{budget_info['monthly_limit']})."
+    elif pat and pat["bucket"] in ("Impulsive", "Luxury"):
+        verdict = "Think Twice"
+        reason = f"Past pattern flagged '{body.item}' as {pat['bucket']} ({pat['hit_count']}x, reason: {pat['reason_tag']})."
+
+    if os.getenv("SARVAM_API_KEY", "").strip():
+        try:
+            prism_res = await evaluate_prism(
+                state={
+                    "item": body.item,
+                    "price": body.price,
+                    "category": cat,
+                    "remaining_budget": budget_info["remaining"] if budget_info else None,
+                    "past_pattern": pat,
+                },
+                questions={
+                    "should_buy": {
+                        "type": "choice",
+                        "options": ["Buy", "Think Twice", "Skip"],
+                    }
+                },
+            )
+            ans = (prism_res.get("answers") or {}).get("should_buy") or {}
+            if ans.get("choice") in {"Buy", "Think Twice", "Skip"}:
+                verdict = ans["choice"]
+                source = "sarvam-prism"
+        except Exception:
+            pass
+
+    lang = await _detect_reply_language(body.item, user_id, body.language_code)
+    message = f"{verdict}: {reason}"
+    if lang != "en-IN" and os.getenv("SARVAM_API_KEY", "").strip():
+        try:
+            tr = await translate_text(message, source_language_code="en-IN", target_language_code=lang)
+            message = tr.get("translated_text") or message
+        except Exception:
+            pass
+
+    tts_data = None
+    if body.speak and os.getenv("SARVAM_API_KEY", "").strip():
+        try:
+            tts_data = await text_to_speech(message, language_code=lang)
+        except Exception:
+            tts_data = None
+
+    return {
+        "verdict": verdict,
+        "reason": reason,
+        "message": message,
+        "category": cat,
+        "budget": budget_info,
+        "source": source,
+        "language_code": lang,
+        "audio_base64": tts_data["audio_base64"] if tts_data else "",
+        "audio_codec": tts_data["codec"] if tts_data else "",
+    }
+
+
+@app.get("/api/budgets")
+async def get_budgets(
+    month: str | None = None,
+    language_code: str | None = None,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    user_id = str(user["id"])
+    target_month = month or datetime.now(timezone.utc).strftime("%Y-%m")
+    budgets = list_budgets_with_usage(user_id, target_month)
+    lang = await _detect_reply_language("budget", user_id, language_code)
+
+    nudges: list[str] = []
+    for b in budgets:
+        if b["pct_used"] >= 100:
+            nudges.append(f"{b['category'].title()} budget exceeded ({b['pct_used']}% used).")
+        elif b["pct_used"] >= 75:
+            nudges.append(f"{b['category'].title()} budget {b['pct_used']}% used — ₹{b['remaining']} left.")
+
+    if nudges and lang != "en-IN" and os.getenv("SARVAM_API_KEY", "").strip():
+        translated_nudges: list[str] = []
+        for n in nudges:
+            try:
+                tr = await translate_text(n, source_language_code="en-IN", target_language_code=lang)
+                translated_nudges.append(tr.get("translated_text") or n)
+            except Exception:
+                translated_nudges.append(n)
+        nudges = translated_nudges
+
+    return {"month": target_month, "budgets": budgets, "nudges": nudges, "language_code": lang}
+
+
+@app.put("/api/budgets")
+async def set_budget(
+    body: BudgetUpsertRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    return upsert_budget(str(user["id"]), body.category, body.monthly_limit)
+
+
+@app.delete("/api/budgets/{category}")
+async def remove_budget(
+    category: str,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, bool]:
+    return {"deleted": delete_budget(str(user["id"]), category)}
+
+
+@app.get("/api/alerts/subscriptions")
+async def subscription_and_price_alerts(
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Detect repeat subscription charges & price rises in code, then explain simply via Sarvam 105B."""
+    user_id = str(user["id"])
+    raw = detect_subscriptions_and_price_rises(user_id)
+    explanations: list[str] = []
+    for sub in raw["subscriptions"]:
+        explanations.append(
+            f"Repeat charge: {sub['merchant']} (~₹{sub['typical_amount']}, {sub['count']} times, last {sub['last_date']})."
+        )
+    for pr in raw["price_rises"]:
+        explanations.append(
+            f"Price rise: {pr['item']} at {pr['merchant']} jumped {pr['pct_increase']}% (₹{pr['previous_price']} → ₹{pr['current_price']})."
+        )
+
+    summary_text = " ".join(explanations) if explanations else "No repeat subscriptions or price rises detected yet."
+    source = "heuristic"
+    if explanations and os.getenv("SARVAM_API_KEY", "").strip():
+        try:
+            prompt = (
+                "Explain these subscription and price-rise alerts to the user in 2 short, plain-English sentences "
+                "using the exact numbers provided."
+            )
+            res_text = await chat_completion(
+                [{"role": "system", "content": prompt}, {"role": "user", "content": json.dumps(raw)}],
+                temperature=0.2,
+                max_tokens=180,
+            )
+            if res_text:
+                summary_text = res_text
+                source = "sarvam-105b"
+        except Exception:
+            pass
+
+    return {
+        "subscriptions": raw["subscriptions"],
+        "price_rises": raw["price_rises"],
+        "explanations": explanations,
+        "summary": summary_text,
+        "source": source,
+    }
+
+
+@app.post("/api/statements/import")
+async def import_bank_statement(
+    file: UploadFile = File(...),
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Upload a bank/UPI statement PDF, extract via Sarvam Vision/Extract, and skip duplicates."""
+    user_id = str(user["id"])
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded statement file is empty.")
+
+    transactions: list[dict[str, Any]] = []
+    source = "sarvam-extract"
+    try:
+        extracted = await extract_document(
+            file_bytes=content,
+            filename=file.filename or "statement.pdf",
+            content_type=file.content_type or "application/pdf",
+            schema=STATEMENT_SCHEMA,
+        )
+        transactions = extracted.get("transactions") or (extracted.get("data") or {}).get("transactions") or []
+    except SarvamAPIError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message)
+
+    imported = 0
+    skipped_duplicates = 0
+    imported_bills: list[dict[str, Any]] = []
+
+    for tx in transactions:
+        amt = float(tx.get("amount") or 0)
+        if amt <= 0:
+            continue
+        tx_date = str(tx.get("date") or datetime.now(timezone.utc).strftime("%Y-%m-%d"))[:10]
+        merchant = str(tx.get("merchant") or tx.get("description") or "Statement Entry").strip()
+        is_credit = str(tx.get("type") or "debit").lower() == "credit"
+
+        existing_id = find_matching_bill_for_statement_entry(user_id, tx_date, amt, merchant)
+        if existing_id is not None:
+            skipped_duplicates += 1
+            continue
+
+        bill = await _finalize_bill(
+            user_id=user_id,
+            parsed={
+                "merchant": merchant,
+                "bill_type": "income" if is_credit else "statement_import",
+                "date": tx_date,
+                "time": "",
+                "fees": 0.0,
+                "taxes": 0.0,
+                "discount": 0.0,
+                "printed_total": amt,
+                "entry_type": "income" if is_credit else "expense",
+                "items": [
+                    {
+                        "name": str(tx.get("description") or merchant),
+                        "quantity": 1,
+                        "amount": amt,
+                        "category": "income" if is_credit else _guess_category(merchant),
+                    }
+                ],
+            },
+        )
+        imported += 1
+        imported_bills.append(bill)
+
+    return {
+        "imported": imported,
+        "skipped_duplicates": skipped_duplicates,
+        "total_found": len(transactions),
+        "bills": imported_bills,
+        "source": source,
+    }
+
+
+@app.post("/api/translate-ui")
+async def translate_ui_batch(
+    body: TranslateUIRequest,
+    _user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Translate dynamic UI strings into the target Indian language via Sarvam Translate."""
+    if body.target_language_code in {"en-IN", "auto"}:
+        return {"translations": body.texts, "target_language_code": body.target_language_code}
+
+    out: list[str] = []
+    for txt in body.texts:
+        if not txt.strip():
+            out.append(txt)
+            continue
+        try:
+            tr = await translate_text(
+                text=txt,
+                source_language_code="en-IN",
+                target_language_code=body.target_language_code,
+            )
+            out.append(tr.get("translated_text") or txt)
+        except Exception:
+            out.append(txt)
+    return {"translations": out, "target_language_code": body.target_language_code}

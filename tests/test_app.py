@@ -709,6 +709,92 @@ def test_bulk_delete_and_unmerge_bills(tmp_path, monkeypatch) -> None:
         app.dependency_overrides.clear()
 
 
+def test_ask_recap_multi_should_i_buy_budgets_alerts_and_statement(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "ai_features.db"))
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+    try:
+        ym = "2026-12"
+        # Seed chai, dessert, and repeat Netflix + Milk price rise
+        client.post("/expenses", json={"merchant": "Chai Tapri", "date": f"{ym}-02", "items": [{"name": "Chai", "amount": 20}]})
+        client.post("/expenses", json={"merchant": "Chai Point", "date": f"{ym}-05", "items": [{"name": "Masala Chai", "amount": 40}]})
+        client.post("/expenses", json={"merchant": "Bakery", "date": f"{ym}-06", "items": [{"name": "Brownie", "amount": 400, "category": "dessert"}]})
+        client.post("/expenses", json={"merchant": "Netflix", "date": f"{ym}-01", "items": [{"name": "Netflix Plan", "amount": 649}]})
+        client.post("/expenses", json={"merchant": "Netflix", "date": f"{ym}-15", "items": [{"name": "Netflix Plan", "amount": 649}]})
+        client.post("/expenses", json={"merchant": "Dairy", "date": f"{ym}-03", "items": [{"name": "Fresh Milk", "quantity": 1, "amount": 60}]})
+        client.post("/expenses", json={"merchant": "Dairy", "date": f"{ym}-10", "items": [{"name": "Fresh Milk", "quantity": 1, "amount": 75}]})
+
+        # 1. Ask BachatNiti (DB does exact math)
+        ask_res = client.post("/api/ask", json={"question": "Is mahine chai pe kitna gaya?"})
+        assert ask_res.status_code == 200
+        ask_data = ask_res.json()
+        assert ask_data["language_code"] == "hi-IN"
+        assert ask_data["stats"]["total_amount"] == 60.0
+        assert ask_data["stats"]["match_count"] == 2
+
+        # 2. Spoken recap text
+        recap_res = client.get("/api/recap")
+        assert recap_res.status_code == 200
+        assert "BachatNiti recap" in recap_res.json()["recap_text"]
+
+        # 3. Several expenses in one sentence
+        multi_res = client.post("/api/expenses/parse-multi", json={"text": "Chai 20, auto 60, lunch 150"})
+        assert multi_res.status_code == 200
+        multi_items = multi_res.json()["items"]
+        assert len(multi_items) == 3
+        assert [i["amount"] for i in multi_items] == [20.0, 60.0, 150.0]
+
+        # 4. Budget coach (dessert 400/500 = 80% used)
+        assert client.put("/api/budgets", json={"category": "dessert", "monthly_limit": 500}).status_code == 200
+        bud_res = client.get(f"/api/budgets?month={ym}")
+        assert bud_res.status_code == 200
+        bud_data = bud_res.json()
+        assert bud_data["budgets"][0]["pct_used"] == 80.0
+        assert any("80.0% used" in n for n in bud_data["nudges"])
+
+        # 5. Should I buy this? (exceeds remaining ₹100 dessert budget -> Skip)
+        buy_res = client.post("/api/should-i-buy", json={"item": "Chocolate Cake", "price": 250, "category": "dessert"})
+        assert buy_res.status_code == 200
+        assert buy_res.json()["verdict"] == "Skip"
+
+        # 6. Subscription & price-rise alerts
+        alerts_res = client.get("/api/alerts/subscriptions")
+        assert alerts_res.status_code == 200
+        alerts_data = alerts_res.json()
+        assert any(s["merchant"] == "Netflix" for s in alerts_data["subscriptions"])
+        assert any(p["item"] == "Fresh Milk" and p["pct_increase"] == 25.0 for p in alerts_data["price_rises"])
+
+        # 7. Statement import with duplicate skipping
+        async def _fake_extract(**_kwargs):
+            return {
+                "transactions": [
+                    {"date": f"{ym}-01", "merchant": "Netflix", "description": "Netflix Plan", "amount": 649, "type": "debit"},
+                    {"date": f"{ym}-18", "merchant": "Metro Rail", "description": "Metro Card Recharge", "amount": 200, "type": "debit"},
+                ]
+            }
+
+        monkeypatch.setattr("main.extract_document", _fake_extract)
+        stmt_res = client.post(
+            "/api/statements/import",
+            files={"file": ("statement.pdf", b"%PDF-1.4 fake", "application/pdf")},
+        )
+        assert stmt_res.status_code == 200
+        stmt_data = stmt_res.json()
+        assert stmt_data["skipped_duplicates"] == 1
+        assert stmt_data["imported"] == 1
+
+        # 8. Preferred language saved in preferences
+        pref_res = client.put(
+            "/preferences",
+            json={"timezone": "Asia/Kolkata", "review_time": "21:00", "review_frequency": "daily", "preferred_language": "ta-IN"},
+        )
+        assert pref_res.status_code == 200
+        assert pref_res.json()["preferred_language"] == "ta-IN"
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_bill_list_get_and_patch_items(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "patch.db"))
     monkeypatch.delenv("SARVAM_API_KEY", raising=False)
@@ -1111,5 +1197,91 @@ def test_bulk_delete_and_unmerge_bills(tmp_path, monkeypatch) -> None:
         assert nat_data["merchant"] == "Bakery"
         assert nat_data["computed_total"] == 500.0
         assert nat_data["items"][0]["name"] == "Brownie"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_ask_recap_multi_should_i_buy_budgets_alerts_and_statement(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("IMPULSELEDGER_DB_PATH", str(tmp_path / "ai_features.db"))
+    monkeypatch.delenv("SARVAM_API_KEY", raising=False)
+    init_db()
+    app.dependency_overrides[get_current_user] = _mock_user
+    try:
+        ym = "2026-12"
+        # Seed chai, dessert, and repeat Netflix + Milk price rise
+        client.post("/expenses", json={"merchant": "Chai Tapri", "date": f"{ym}-02", "items": [{"name": "Chai", "amount": 20}]})
+        client.post("/expenses", json={"merchant": "Chai Point", "date": f"{ym}-05", "items": [{"name": "Masala Chai", "amount": 40}]})
+        client.post("/expenses", json={"merchant": "Bakery", "date": f"{ym}-06", "items": [{"name": "Brownie", "amount": 400, "category": "dessert"}]})
+        client.post("/expenses", json={"merchant": "Netflix", "date": f"{ym}-01", "items": [{"name": "Netflix Plan", "amount": 649}]})
+        client.post("/expenses", json={"merchant": "Netflix", "date": f"{ym}-15", "items": [{"name": "Netflix Plan", "amount": 649}]})
+        client.post("/expenses", json={"merchant": "Dairy", "date": f"{ym}-03", "items": [{"name": "Fresh Milk", "quantity": 1, "amount": 60}]})
+        client.post("/expenses", json={"merchant": "Dairy", "date": f"{ym}-10", "items": [{"name": "Fresh Milk", "quantity": 1, "amount": 75}]})
+
+        # 1. Ask BachatNiti (DB does exact math)
+        ask_res = client.post("/api/ask", json={"question": "Is mahine chai pe kitna gaya?"})
+        assert ask_res.status_code == 200
+        ask_data = ask_res.json()
+        assert ask_data["language_code"] == "hi-IN"
+        assert ask_data["stats"]["total_amount"] == 60.0
+        assert ask_data["stats"]["match_count"] == 2
+
+        # 2. Spoken recap text
+        recap_res = client.get("/api/recap")
+        assert recap_res.status_code == 200
+        assert "BachatNiti recap" in recap_res.json()["recap_text"]
+
+        # 3. Several expenses in one sentence
+        multi_res = client.post("/api/expenses/parse-multi", json={"text": "Chai 20, auto 60, lunch 150"})
+        assert multi_res.status_code == 200
+        multi_items = multi_res.json()["items"]
+        assert len(multi_items) == 3
+        assert [i["amount"] for i in multi_items] == [20.0, 60.0, 150.0]
+
+        # 4. Budget coach (dessert 400/500 = 80% used)
+        assert client.put("/api/budgets", json={"category": "dessert", "monthly_limit": 500}).status_code == 200
+        bud_res = client.get(f"/api/budgets?month={ym}")
+        assert bud_res.status_code == 200
+        bud_data = bud_res.json()
+        assert bud_data["budgets"][0]["pct_used"] == 80.0
+        assert any("80.0% used" in n for n in bud_data["nudges"])
+
+        # 5. Should I buy this? (exceeds remaining ₹100 dessert budget -> Skip)
+        buy_res = client.post("/api/should-i-buy", json={"item": "Chocolate Cake", "price": 250, "category": "dessert"})
+        assert buy_res.status_code == 200
+        assert buy_res.json()["verdict"] == "Skip"
+
+        # 6. Subscription & price-rise alerts
+        alerts_res = client.get("/api/alerts/subscriptions")
+        assert alerts_res.status_code == 200
+        alerts_data = alerts_res.json()
+        assert any(s["merchant"] == "Netflix" for s in alerts_data["subscriptions"])
+        assert any(p["item"] == "Fresh Milk" and p["pct_increase"] == 25.0 for p in alerts_data["price_rises"])
+
+        # 7. Statement import with duplicate skipping
+        async def _fake_extract(**_kwargs):
+            return {
+                "transactions": [
+                    {"date": f"{ym}-01", "merchant": "Netflix", "description": "Netflix Plan", "amount": 649, "type": "debit"},
+                    {"date": f"{ym}-18", "merchant": "Metro Rail", "description": "Metro Card Recharge", "amount": 200, "type": "debit"},
+                ]
+            }
+
+        monkeypatch.setattr("main.extract_document", _fake_extract)
+        stmt_res = client.post(
+            "/api/statements/import",
+            files={"file": ("statement.pdf", b"%PDF-1.4 fake", "application/pdf")},
+        )
+        assert stmt_res.status_code == 200
+        stmt_data = stmt_res.json()
+        assert stmt_data["skipped_duplicates"] == 1
+        assert stmt_data["imported"] == 1
+
+        # 8. Preferred language saved in preferences
+        pref_res = client.put(
+            "/preferences",
+            json={"timezone": "Asia/Kolkata", "review_time": "21:00", "review_frequency": "daily", "preferred_language": "ta-IN"},
+        )
+        assert pref_res.status_code == 200
+        assert pref_res.json()["preferred_language"] == "ta-IN"
     finally:
         app.dependency_overrides.clear()

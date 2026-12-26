@@ -191,9 +191,23 @@ def init_db() -> None:
             ("display_name", "TEXT NOT NULL DEFAULT ''"),
             ("age", "INTEGER DEFAULT NULL"),
             ("spending_nickname", "TEXT NOT NULL DEFAULT ''"),
+            ("preferred_language", "TEXT NOT NULL DEFAULT 'auto'"),
         ):
             if col_def[0] not in pref_cols:
                 conn.execute(f"ALTER TABLE user_preferences ADD COLUMN {col_def[0]} {col_def[1]}")
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS category_budgets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id TEXT NOT NULL,
+                category TEXT NOT NULL,
+                monthly_limit REAL NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL,
+                UNIQUE(user_id, category)
+            )
+            """
+        )
 
 
 def _now_iso() -> str:
@@ -678,6 +692,7 @@ def get_user_preferences(user_id: str) -> dict[str, Any]:
         "age": None,
         "spending_nickname": auto_nick,
         "auto_nickname": auto_nick,
+        "preferred_language": "auto",
         "updated_at": "",
     }
 
@@ -690,11 +705,12 @@ def upsert_user_preferences(
     display_name: str | None = None,
     age: int | None = None,
     spending_nickname: str | None = None,
+    preferred_language: str | None = None,
 ) -> dict[str, Any]:
     now = _now_iso()
     with get_conn() as conn:
         existing = conn.execute(
-            "SELECT display_name, age, spending_nickname FROM user_preferences WHERE user_id = ?",
+            "SELECT display_name, age, spending_nickname, preferred_language FROM user_preferences WHERE user_id = ?",
             (user_id,),
         ).fetchone()
         final_name = (display_name.strip() if display_name is not None else (existing["display_name"] if existing else ""))
@@ -704,13 +720,18 @@ def upsert_user_preferences(
             if spending_nickname is not None
             else (existing["spending_nickname"] if existing else "")
         )
+        final_lang = (
+            preferred_language.strip()
+            if preferred_language is not None
+            else (existing["preferred_language"] if existing else "auto")
+        )
         conn.execute(
             """
             INSERT INTO user_preferences (
                 user_id, timezone, review_time, review_frequency,
-                display_name, age, spending_nickname, updated_at
+                display_name, age, spending_nickname, preferred_language, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
                 timezone = excluded.timezone,
                 review_time = excluded.review_time,
@@ -718,9 +739,10 @@ def upsert_user_preferences(
                 display_name = excluded.display_name,
                 age = excluded.age,
                 spending_nickname = excluded.spending_nickname,
+                preferred_language = excluded.preferred_language,
                 updated_at = excluded.updated_at
             """,
-            (user_id, timezone_str, review_time, review_frequency, final_name, final_age, final_nick, now),
+            (user_id, timezone_str, review_time, review_frequency, final_name, final_age, final_nick, final_lang, now),
         )
     return get_user_preferences(user_id)
 
@@ -869,6 +891,7 @@ def delete_user_data(user_id: str) -> None:
         conn.execute("DELETE FROM bills WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM monthly_baselines WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM learned_patterns WHERE user_id = ?", (user_id,))
+        conn.execute("DELETE FROM category_budgets WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM user_preferences WHERE user_id = ?", (user_id,))
 
 
@@ -1935,3 +1958,222 @@ def list_named_bills(user_id: str) -> list[dict[str, Any]]:
             (user_id,),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def query_expenses_by_filter(
+    user_id: str,
+    category: str | None = None,
+    item_query: str | None = None,
+    merchant: str | None = None,
+    month: str | None = None,
+    bucket: str | None = None,
+    days: int | None = None,
+) -> dict[str, Any]:
+    """Execute exact SQL sums for Ask BachatNiti — never let the LLM do maths."""
+    from datetime import timedelta
+
+    query = """
+        SELECT bi.name, bi.amount, bi.category, bi.bucket, b.id AS bill_id,
+               b.merchant, COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) AS date
+        FROM bill_items bi
+        JOIN bills b ON b.id = bi.bill_id
+        WHERE b.user_id = ? AND COALESCE(b.entry_type, 'expense') != 'income'
+    """
+    params: list[Any] = [user_id]
+    if category:
+        query += " AND LOWER(bi.category) = LOWER(?)"
+        params.append(category.strip())
+    if item_query:
+        query += " AND (LOWER(bi.name) LIKE LOWER(?) OR LOWER(b.merchant) LIKE LOWER(?))"
+        like_pat = f"%{item_query.strip()}%"
+        params.extend([like_pat, like_pat])
+    if merchant:
+        query += " AND LOWER(b.merchant) LIKE LOWER(?)"
+        params.append(f"%{merchant.strip()}%")
+    if month:
+        query += " AND b.month = ?"
+        params.append(month.strip())
+    if bucket:
+        query += " AND LOWER(bi.bucket) = LOWER(?)"
+        params.append(bucket.strip())
+    if days and days > 0:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=int(days))).strftime("%Y-%m-%d")
+        query += " AND COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) >= ?"
+        params.append(cutoff)
+    query += " ORDER BY b.id DESC, bi.id ASC"
+
+    with get_conn() as conn:
+        rows = [dict(r) for r in conn.execute(query, params).fetchall()]
+
+    total_amount = round(sum(float(r["amount"] or 0) for r in rows), 2)
+    bill_ids = {r["bill_id"] for r in rows}
+    return {
+        "total_amount": total_amount,
+        "match_count": len(rows),
+        "bill_count": len(bill_ids),
+        "items": rows[:15],
+    }
+
+
+def upsert_budget(user_id: str, category: str, monthly_limit: float) -> dict[str, Any]:
+    clean_cat = category.strip().lower()
+    now = _now_iso()
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO category_budgets (user_id, category, monthly_limit, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(user_id, category) DO UPDATE SET
+                monthly_limit = excluded.monthly_limit,
+                updated_at = excluded.updated_at
+            """,
+            (user_id, clean_cat, float(monthly_limit), now),
+        )
+    return {"category": clean_cat, "monthly_limit": float(monthly_limit)}
+
+
+def delete_budget(user_id: str, category: str) -> bool:
+    with get_conn() as conn:
+        cur = conn.execute(
+            "DELETE FROM category_budgets WHERE user_id = ? AND LOWER(category) = LOWER(?)",
+            (user_id, category.strip()),
+        )
+        return cur.rowcount > 0
+
+
+def list_budgets_with_usage(user_id: str, month: str) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        budgets = conn.execute(
+            "SELECT category, monthly_limit FROM category_budgets WHERE user_id = ? ORDER BY category ASC",
+            (user_id,),
+        ).fetchall()
+        spend_rows = conn.execute(
+            """
+            SELECT LOWER(bi.category) AS category, COALESCE(SUM(bi.amount), 0) AS spent
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ? AND b.month = ? AND COALESCE(b.entry_type, 'expense') != 'income'
+            GROUP BY LOWER(bi.category)
+            """,
+            (user_id, month),
+        ).fetchall()
+    spent_map = {r["category"]: round(float(r["spent"] or 0), 2) for r in spend_rows}
+    out: list[dict[str, Any]] = []
+    for b in budgets:
+        cat = b["category"]
+        limit_val = round(float(b["monthly_limit"] or 0), 2)
+        spent = spent_map.get(cat, 0.0)
+        pct = round((spent / limit_val) * 100, 1) if limit_val > 0 else 0.0
+        out.append(
+            {
+                "category": cat,
+                "monthly_limit": limit_val,
+                "spent": spent,
+                "pct_used": pct,
+                "remaining": round(limit_val - spent, 2),
+            }
+        )
+    return out
+
+
+def detect_subscriptions_and_price_rises(user_id: str) -> dict[str, Any]:
+    """Find repeat merchant/item charges and item unit-price increases >= 5%."""
+    with get_conn() as conn:
+        bill_rows = conn.execute(
+            """
+            SELECT id, merchant, computed_total, COALESCE(NULLIF(date, ''), substr(created_at, 1, 10)) AS date
+            FROM bills
+            WHERE user_id = ? AND COALESCE(entry_type, 'expense') != 'income'
+            ORDER BY date ASC, id ASC
+            """,
+            (user_id,),
+        ).fetchall()
+        item_rows = conn.execute(
+            """
+            SELECT LOWER(TRIM(bi.name)) AS item_key, bi.name AS display_name,
+                   bi.unit_price, bi.amount, b.merchant,
+                   COALESCE(NULLIF(b.date, ''), substr(b.created_at, 1, 10)) AS date
+            FROM bill_items bi
+            JOIN bills b ON b.id = bi.bill_id
+            WHERE b.user_id = ? AND COALESCE(b.entry_type, 'expense') != 'income'
+            ORDER BY date ASC, b.id ASC, bi.id ASC
+            """,
+            (user_id,),
+        ).fetchall()
+
+    by_merchant: dict[str, list[dict[str, Any]]] = {}
+    for b in bill_rows:
+        m = str(b["merchant"] or "").strip()
+        if not m or m.lower() in {"quick expense", "unknown merchant"}:
+            continue
+        by_merchant.setdefault(m.lower(), []).append(dict(b))
+
+    subscriptions: list[dict[str, Any]] = []
+    for _key, entries in by_merchant.items():
+        if len(entries) >= 2:
+            amounts = [float(e["computed_total"] or 0) for e in entries]
+            avg = sum(amounts) / len(amounts)
+            if avg > 0 and max(abs(a - avg) / avg for a in amounts) <= 0.15:
+                subscriptions.append(
+                    {
+                        "merchant": entries[-1]["merchant"],
+                        "count": len(entries),
+                        "typical_amount": round(avg, 2),
+                        "last_date": entries[-1]["date"],
+                    }
+                )
+
+    by_item: dict[str, list[dict[str, Any]]] = {}
+    for it in item_rows:
+        by_item.setdefault(it["item_key"], []).append(dict(it))
+
+    price_rises: list[dict[str, Any]] = []
+    for _key, hist in by_item.items():
+        if len(hist) >= 2:
+            prev_p = float(hist[-2]["unit_price"] or hist[-2]["amount"] or 0)
+            curr_p = float(hist[-1]["unit_price"] or hist[-1]["amount"] or 0)
+            if prev_p > 0 and curr_p > prev_p * 1.05:
+                pct = round(((curr_p - prev_p) / prev_p) * 100, 1)
+                price_rises.append(
+                    {
+                        "item": hist[-1]["display_name"],
+                        "previous_price": round(prev_p, 2),
+                        "current_price": round(curr_p, 2),
+                        "pct_increase": pct,
+                        "merchant": hist[-1]["merchant"],
+                    }
+                )
+
+    return {
+        "subscriptions": subscriptions,
+        "price_rises": price_rises,
+    }
+
+
+def find_matching_bill_for_statement_entry(
+    user_id: str,
+    date: str,
+    amount: float,
+    merchant: str = "",
+) -> int | None:
+    """Return existing bill ID if a bill with the same date and ~same total already exists."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, merchant, computed_total
+            FROM bills
+            WHERE user_id = ? AND COALESCE(NULLIF(date, ''), substr(created_at, 1, 10)) = ?
+              AND ABS(computed_total - ?) <= 1.0
+            """,
+            (user_id, date, float(amount)),
+        ).fetchall()
+    if not rows:
+        return None
+    if not merchant:
+        return int(rows[0]["id"])
+    m_low = merchant.strip().lower()
+    for r in rows:
+        rm = str(r["merchant"] or "").lower()
+        if m_low in rm or rm in m_low:
+            return int(r["id"])
+    return int(rows[0]["id"])

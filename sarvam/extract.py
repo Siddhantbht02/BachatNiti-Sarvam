@@ -40,6 +40,28 @@ DEFAULT_BILL_SCHEMA: dict[str, Any] = {
 }
 
 
+STATEMENT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "bank_or_app": {"type": "string", "description": "Bank or UPI app name"},
+        "transactions": {
+            "type": "array",
+            "description": "List of transactions from the bank or UPI statement",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "date": {"type": "string", "description": "Transaction date in YYYY-MM-DD format"},
+                    "merchant": {"type": "string", "description": "Merchant or payee name"},
+                    "description": {"type": "string", "description": "Transaction narration"},
+                    "amount": {"type": "number", "description": "Transaction amount in INR"},
+                    "type": {"type": "string", "description": "debit or credit"},
+                },
+            },
+        },
+    },
+}
+
+
 async def submit_extract_job(
     file_bytes: bytes,
     filename: str,

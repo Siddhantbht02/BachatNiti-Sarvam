@@ -793,6 +793,21 @@
           </div>
         </section>
 
+        <!-- Ask BachatNiti & Spoken Recap -->
+        <section id="ask-card" class="card" style="padding: 14px 18px;">
+          <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
+            <h2 style="margin: 0; font-size: 1rem;" id="ask-title">Ask BachatNiti</h2>
+            <button type="button" class="secondary" style="padding: 4px 10px; min-height: 30px; font-size: 0.78rem;" onclick="playSpokenRecap(this)">30s Recap</button>
+          </div>
+          <form onsubmit="event.preventDefault(); askBachatNiti(false, document.getElementById('ask-btn'));" class="row" style="gap: 8px;">
+            <input id="ask-input" placeholder="e.g. Is mahine chai pe kitna gaya?" style="flex: 1; min-width: 160px;" />
+            <button id="ask-btn" type="submit" style="min-height: 40px;">Ask</button>
+            <button type="button" class="secondary" style="min-height: 40px;" aria-label="Ask and speak" title="Speak reply" onclick="askBachatNiti(true, this)">Speak</button>
+          </form>
+          <div id="ask-reply" class="status-line" style="margin-top: 8px; color: var(--text);"></div>
+          <audio id="tts-player" controls class="hidden" style="width: 100%; margin-top: 8px; height: 36px;"></audio>
+        </section>
+
         <!-- Monthly Stats -->
         <section id="monthly-stats-card" class="card">
           <div class="row" style="justify-content: space-between; margin-bottom: 12px;">
@@ -826,6 +841,49 @@
           </div>
 
           <div id="upload-status" class="status-line" role="status" aria-live="polite"></div>
+        </section>
+
+        <!-- Smart Coach & Tools (Should I Buy, Budgets, Alerts, Statement Import) -->
+        <section id="coach-card" class="card">
+          <div class="row" style="gap: 8px; margin-bottom: 12px; flex-wrap: wrap;">
+            <button type="button" class="coach-tab-btn" id="tab-btn-buy" onclick="switchCoachTab('buy')">Should I Buy?</button>
+            <button type="button" class="coach-tab-btn secondary" id="tab-btn-budgets" onclick="switchCoachTab('budgets')">Budgets</button>
+            <button type="button" class="coach-tab-btn secondary" id="tab-btn-alerts" onclick="switchCoachTab('alerts')">Alerts</button>
+            <button type="button" class="coach-tab-btn secondary" id="tab-btn-stmt" onclick="switchCoachTab('stmt')">Statement PDF</button>
+          </div>
+
+          <div id="coach-tab-buy">
+            <form onsubmit="event.preventDefault(); checkShouldIBuy(false, document.getElementById('buy-check-btn'));" class="row" style="gap: 8px;">
+              <input id="buy-item" placeholder="Item (e.g. Sneakers)" style="flex: 2; min-width: 130px;" />
+              <input id="buy-price" type="number" step="0.01" placeholder="₹ Price" style="flex: 1; min-width: 90px;" />
+              <button id="buy-check-btn" type="submit">Check</button>
+              <button type="button" class="secondary" onclick="checkShouldIBuy(true, this)">Speak</button>
+            </form>
+            <div id="buy-result" class="status-line" style="margin-top: 8px; color: var(--text);"></div>
+          </div>
+
+          <div id="coach-tab-budgets" class="hidden">
+            <form onsubmit="event.preventDefault(); saveBudgetUI(document.getElementById('bud-save-btn'));" class="row" style="gap: 8px; margin-bottom: 10px;">
+              <input id="bud-cat" placeholder="Category (e.g. dessert)" style="flex: 1; min-width: 120px;" />
+              <input id="bud-limit" type="number" step="1" placeholder="Monthly ₹ limit" style="flex: 1; min-width: 110px;" />
+              <button id="bud-save-btn" type="submit">Set Limit</button>
+            </form>
+            <div id="budgets-nudges" class="status-line" style="margin-bottom: 8px; color: var(--warn);"></div>
+            <div id="budgets-list" class="muted">No category budgets set yet.</div>
+          </div>
+
+          <div id="coach-tab-alerts" class="hidden">
+            <div id="alerts-summary" class="muted" style="margin-bottom: 8px;">Checking repeat charges &amp; price rises...</div>
+            <div id="alerts-list"></div>
+          </div>
+
+          <div id="coach-tab-stmt" class="hidden">
+            <div class="row" style="gap: 8px;">
+              <input id="stmt-file" type="file" accept=".pdf,image/*" style="flex: 1;" />
+              <button type="button" onclick="importStatementPDF(this)">Import Statement</button>
+            </div>
+            <div id="stmt-status" class="status-line" style="margin-top: 8px;"></div>
+          </div>
         </section>
 
       <!-- Comparison Results (when compared against a saved bill) -->
@@ -970,6 +1028,23 @@
               <label for="prof-age">Age</label>
               <input id="prof-age" type="number" min="1" max="120" placeholder="e.g. 24" />
             </div>
+            <div>
+              <label for="prof-lang">App Language</label>
+              <select id="prof-lang">
+                <option value="auto">Auto-detect (LID)</option>
+                <option value="en-IN">English</option>
+                <option value="hi-IN">Hindi (हिन्दी)</option>
+                <option value="bn-IN">Bengali (বাংলা)</option>
+                <option value="ta-IN">Tamil (தமிழ்)</option>
+                <option value="te-IN">Telugu (తెలుగు)</option>
+                <option value="kn-IN">Kannada (ಕನ್ನಡ)</option>
+                <option value="ml-IN">Malayalam (മലയാളം)</option>
+                <option value="mr-IN">Marathi (मराठी)</option>
+                <option value="gu-IN">Gujarati (ગુજરાતી)</option>
+                <option value="pa-IN">Punjabi (ਪੰਜਾਬੀ)</option>
+                <option value="od-IN">Odia (ଓଡ଼ିଆ)</option>
+              </select>
+            </div>
           </div>
           <div class="row" style="justify-content: space-between;">
             <span id="prof-status" class="status-line"></span>
@@ -1055,8 +1130,16 @@
       </div>
       <form onsubmit="event.preventDefault(); quickAddExpense(document.getElementById('q-submit-btn'));">
         <div style="margin-bottom: 12px;">
-          <label for="q-name">Just type what you spent or received</label>
-          <input id="q-name" placeholder="e.g. 500 rupees brownie bought from bakery" />
+          <label for="q-name">Just type what you spent or received (one or multiple)</label>
+          <input id="q-name" placeholder="e.g. 500 rupees brownie from bakery OR Chai 20, auto 60, lunch 150" />
+        </div>
+        <div id="multi-confirm-box" class="hidden" style="margin-bottom: 12px; padding: 10px; border: 1px solid var(--border);">
+          <div style="font-weight: 600; margin-bottom: 6px;">Confirm split entries:</div>
+          <div id="multi-confirm-list"></div>
+          <div class="row" style="margin-top: 8px;">
+            <button type="button" onclick="confirmSaveMultiExpenses(this)" style="flex: 1;">Confirm &amp; Save All</button>
+            <button type="button" class="secondary" onclick="cancelMultiConfirm()">Cancel</button>
+          </div>
         </div>
         <div class="row">
           <button id="q-submit-btn" type="submit" style="flex: 1;">Save</button>
@@ -1124,7 +1207,169 @@
     const setToken = (t) => {
       if (t) localStorage.setItem(TOKEN_KEY, t);
       else localStorage.removeItem(TOKEN_KEY);
-      syncAuthUI();
+      function playAudioBase64(b64, codec = "mp3") {
+      if (!b64) return;
+      const player = document.getElementById("tts-player");
+      player.src = `data:audio/${codec || "mp3"};base64,${b64}`;
+      player.classList.remove("hidden");
+      player.play().catch(() => {});
+    }
+
+    async function askBachatNiti(speak, btn) {
+      const q = document.getElementById("ask-input").value.trim();
+      const replyEl = document.getElementById("ask-reply");
+      if (!q) {
+        replyEl.textContent = "Type a question (e.g. Is mahine chai pe kitna gaya?).";
+        return;
+      }
+      await withBusy(btn, async () => {
+        replyEl.textContent = "Checking your ledger...";
+        const res = await fetch("/api/ask", {
+          method: "POST",
+          headers: authHeaders(true),
+          body: JSON.stringify({ question: q, speak }),
+        });
+        const data = await res.json();
+        replyEl.textContent = data.answer || data.detail || "No answer.";
+        if (data.audio_base64) playAudioBase64(data.audio_base64, data.audio_codec);
+      });
+    }
+
+    async function playSpokenRecap(btn) {
+      const replyEl = document.getElementById("ask-reply");
+      await withBusy(btn, async () => {
+        const res = await fetch("/api/recap?speak=true", { headers: authHeaders(false) });
+        const data = await res.json();
+        replyEl.textContent = data.recap_text || "";
+        if (data.audio_base64) playAudioBase64(data.audio_base64, data.audio_codec);
+      });
+    }
+
+    function switchCoachTab(tab) {
+      for (const name of ["buy", "budgets", "alerts", "stmt"]) {
+        document.getElementById(`coach-tab-${name}`).classList.toggle("hidden", name !== tab);
+        document.getElementById(`tab-btn-${name}`).className = name === tab ? "coach-tab-btn" : "coach-tab-btn secondary";
+      }
+      if (tab === "budgets") loadBudgetsUI();
+      if (tab === "alerts") loadAlertsUI();
+    }
+
+    async function checkShouldIBuy(speak, btn) {
+      const item = document.getElementById("buy-item").value.trim();
+      const price = Number(document.getElementById("buy-price").value || 0);
+      const out = document.getElementById("buy-result");
+      if (!item || price <= 0) {
+        out.textContent = "Enter an item name and price > 0.";
+        return;
+      }
+      await withBusy(btn, async () => {
+        const res = await fetch("/api/should-i-buy", {
+          method: "POST",
+          headers: authHeaders(true),
+          body: JSON.stringify({ item, price, speak }),
+        });
+        const data = await res.json();
+        out.textContent = data.message || data.detail || "";
+        if (data.audio_base64) playAudioBase64(data.audio_base64, data.audio_codec);
+      });
+    }
+
+    async function loadBudgetsUI() {
+      const listEl = document.getElementById("budgets-list");
+      const nudgeEl = document.getElementById("budgets-nudges");
+      if (!listEl) return;
+      const res = await fetch("/api/budgets", { headers: authHeaders(false) });
+      if (!res.ok) return;
+      const data = await res.json();
+      nudgeEl.textContent = (data.nudges || []).join(" · ");
+      if (!data.budgets.length) {
+        listEl.innerHTML = `<div class="muted">No category budgets set yet.</div>`;
+        return;
+      }
+      listEl.innerHTML = data.budgets.map(b => `
+        <div class="audit-item" style="padding: 8px 10px;">
+          <div class="row" style="justify-content: space-between;">
+            <strong>${escHtml(b.category)}</strong>
+            <span style="font-variant-numeric:tabular-nums;">₹${b.spent} / ₹${b.monthly_limit} (${b.pct_used}%)</span>
+          </div>
+          <div class="muted" style="font-size: 0.78rem;">Remaining: ₹${b.remaining}</div>
+        </div>
+      `).join("");
+    }
+
+    async function saveBudgetUI(btn) {
+      const cat = document.getElementById("bud-cat").value.trim();
+      const lim = Number(document.getElementById("bud-limit").value || 0);
+      if (!cat || lim <= 0) return;
+      await withBusy(btn, async () => {
+        await fetch("/api/budgets", {
+          method: "PUT",
+          headers: authHeaders(true),
+          body: JSON.stringify({ category: cat, monthly_limit: lim }),
+        });
+        document.getElementById("bud-cat").value = "";
+        document.getElementById("bud-limit").value = "";
+        await loadBudgetsUI();
+      });
+    }
+
+    async function loadAlertsUI() {
+      const sumEl = document.getElementById("alerts-summary");
+      const listEl = document.getElementById("alerts-list");
+      if (!sumEl) return;
+      const res = await fetch("/api/alerts/subscriptions", { headers: authHeaders(false) });
+      if (!res.ok) return;
+      const data = await res.json();
+      sumEl.textContent = data.summary || "";
+      listEl.innerHTML = (data.explanations || []).map(e => `<div class="audit-item" style="padding:8px 10px;">${escHtml(e)}</div>`).join("");
+    }
+
+    async function importStatementPDF(btn) {
+      const f = document.getElementById("stmt-file").files[0];
+      const st = document.getElementById("stmt-status");
+      if (!f) {
+        st.textContent = "Choose a bank or UPI statement PDF first.";
+        return;
+      }
+      await withBusy(btn, async () => {
+        st.textContent = "Parsing statement with Sarvam Vision...";
+        const form = new FormData();
+        form.append("file", f);
+        const res = await fetch("/api/statements/import", {
+          method: "POST",
+          headers: authHeaders(false),
+          body: form,
+        });
+        const data = await res.json();
+        if (res.ok) {
+          st.textContent = `Imported ${data.imported} new transactions (skipped ${data.skipped_duplicates} duplicates).`;
+          await refreshAfterBillMutation();
+          await loadMonthlyStats();
+        } else {
+          st.textContent = data.detail || "Statement import failed.";
+        }
+      });
+    }
+
+    async function applyDynamicLanguage() {
+      const lang = (document.getElementById("prof-lang") && document.getElementById("prof-lang").value) || "auto";
+      if (lang === "auto" || lang === "en-IN") return;
+      const ids = ["ask-title", "monthly-stats-title"];
+      const originals = ids.map(id => document.getElementById(id)?.textContent || "");
+      const res = await fetch("/api/translate-ui", {
+        method: "POST",
+        headers: authHeaders(true),
+        body: JSON.stringify({ texts: originals, target_language_code: lang }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      (data.translations || []).forEach((tr, idx) => {
+        const el = document.getElementById(ids[idx]);
+        if (el && tr) el.textContent = tr;
+      });
+    }
+
+    syncAuthUI();
     };
 
     function escHtml(str) {
@@ -1236,6 +1481,8 @@
         await loadAllBillsPage();
         await loadPendingReviews();
         await loadPatterns();
+        await loadBudgetsUI();
+        await loadAlertsUI();
       } else {
         badge.classList.remove("hidden");
         badge.textContent = "Not signed in";
@@ -1645,6 +1892,9 @@
       document.getElementById("prof-age").value = pAge != null ? pAge : "";
       document.getElementById("prof-summary-name").textContent = pName || "Your Profile";
       document.getElementById("prof-summary-age").textContent = pAge != null ? `Age: ${pAge}` : "Age: Not set";
+      const pLang = data.preferences.preferred_language || "auto";
+      const langSel = document.getElementById("prof-lang");
+      if (langSel) langSel.value = pLang;
       document.getElementById("m-pending").textContent = data.pending_count;
       const revCount = document.getElementById("reviews-count");
       revCount.textContent = data.pending_count;
@@ -1731,11 +1981,13 @@
             review_frequency: "daily",
             display_name: document.getElementById("prof-name").value.trim(),
             age: ageRaw ? Number(ageRaw) : null,
+            preferred_language: document.getElementById("prof-lang").value,
           }),
         });
         const st = document.getElementById("prof-status");
         st.textContent = res.ok ? "Profile saved." : (await res.json()).detail || "Failed to save profile.";
         await loadPendingReviews();
+        await applyDynamicLanguage();
       });
     }
 
@@ -2387,6 +2639,43 @@
       await loadRecentBills();
     }
 
+    let pendingMultiItems = [];
+
+    function cancelMultiConfirm() {
+      pendingMultiItems = [];
+      document.getElementById("multi-confirm-box").classList.add("hidden");
+      document.getElementById("multi-confirm-list").innerHTML = "";
+    }
+
+    async function confirmSaveMultiExpenses(btn) {
+      if (!pendingMultiItems.length) return;
+      await withBusy(btn, async () => {
+        const now = new Date();
+        const dateStr = now.toISOString().slice(0, 10);
+        const timeStr = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+        for (const it of pendingMultiItems) {
+          await fetch("/expenses", {
+            method: "POST",
+            headers: authHeaders(true),
+            body: JSON.stringify({
+              merchant: it.name,
+              date: dateStr,
+              time: timeStr,
+              entry_type: it.entry_type || "expense",
+              items: [{ name: it.name, amount: Number(it.amount), quantity: 1, category: it.category || "other" }],
+            }),
+          });
+        }
+        cancelMultiConfirm();
+        document.getElementById("q-name").value = "";
+        closeAllSheets();
+        toggleAccountView(false);
+        await refreshAfterBillMutation();
+        await loadMonthlyStats();
+        await loadBudgetsUI();
+      });
+    }
+
     async function quickAddExpense(btn) {
       await withBusy(btn, async () => {
         const text = document.getElementById("q-name").value.trim();
@@ -2395,6 +2684,28 @@
           status.textContent = "Type what you spent or received (e.g. 500 rupees brownie bought from bakery).";
           return;
         }
+        // Check if multiple expenses in one sentence (comma, semicolon, or ' and ' with multiple numbers)
+        const numMatches = text.match(/\d[\d,]*(?:\.\d+)?/g) || [];
+        if (numMatches.length >= 2 && /[,;\n]|\band\b/i.test(text)) {
+          const splitRes = await fetch("/api/expenses/parse-multi", {
+            method: "POST",
+            headers: authHeaders(true),
+            body: JSON.stringify({ text }),
+          });
+          if (splitRes.ok) {
+            const splitData = await splitRes.json();
+            pendingMultiItems = splitData.items || [];
+            document.getElementById("multi-confirm-list").innerHTML = pendingMultiItems.map(it =>
+              `<div class="row" style="justify-content:space-between; padding:4px 0; border-bottom:1px solid var(--border);">
+                <span><strong>${escHtml(it.name)}</strong> <span class="muted">(${escHtml(it.category)})</span></span>
+                <span style="font-variant-numeric:tabular-nums;">${it.entry_type === "income" ? "+" : ""}₹${it.amount}</span>
+              </div>`
+            ).join("");
+            document.getElementById("multi-confirm-box").classList.remove("hidden");
+            return;
+          }
+        }
+
         status.textContent = "Saving & auto-categorising...";
         const cmpVal = document.getElementById("compare-bill-select").value;
         const now = new Date();
@@ -2423,6 +2734,7 @@
         await loadSummary();
         await loadRecentBills();
         await loadAllBillsPage();
+        await loadBudgetsUI();
       });
     }
 
@@ -2471,6 +2783,168 @@
         });
         const data = await res.json();
         st.textContent = `Saved reason: ${data.reason_tag}${data.english_text ? " — \"" + data.english_text + "\"" : ""}`;
+      });
+    }
+
+    function playAudioBase64(b64, codec = "mp3") {
+      if (!b64) return;
+      const player = document.getElementById("tts-player");
+      player.src = `data:audio/${codec || "mp3"};base64,${b64}`;
+      player.classList.remove("hidden");
+      player.play().catch(() => {});
+    }
+
+    async function askBachatNiti(speak, btn) {
+      const q = document.getElementById("ask-input").value.trim();
+      const replyEl = document.getElementById("ask-reply");
+      if (!q) {
+        replyEl.textContent = "Type a question (e.g. Is mahine chai pe kitna gaya?).";
+        return;
+      }
+      await withBusy(btn, async () => {
+        replyEl.textContent = "Checking your ledger...";
+        const res = await fetch("/api/ask", {
+          method: "POST",
+          headers: authHeaders(true),
+          body: JSON.stringify({ question: q, speak }),
+        });
+        const data = await res.json();
+        replyEl.textContent = data.answer || data.detail || "No answer.";
+        if (data.audio_base64) playAudioBase64(data.audio_base64, data.audio_codec);
+      });
+    }
+
+    async function playSpokenRecap(btn) {
+      const replyEl = document.getElementById("ask-reply");
+      await withBusy(btn, async () => {
+        const res = await fetch("/api/recap?speak=true", { headers: authHeaders(false) });
+        const data = await res.json();
+        replyEl.textContent = data.recap_text || "";
+        if (data.audio_base64) playAudioBase64(data.audio_base64, data.audio_codec);
+      });
+    }
+
+    function switchCoachTab(tab) {
+      for (const name of ["buy", "budgets", "alerts", "stmt"]) {
+        document.getElementById(`coach-tab-${name}`).classList.toggle("hidden", name !== tab);
+        document.getElementById(`tab-btn-${name}`).className = name === tab ? "coach-tab-btn" : "coach-tab-btn secondary";
+      }
+      if (tab === "budgets") loadBudgetsUI();
+      if (tab === "alerts") loadAlertsUI();
+    }
+
+    async function checkShouldIBuy(speak, btn) {
+      const item = document.getElementById("buy-item").value.trim();
+      const price = Number(document.getElementById("buy-price").value || 0);
+      const out = document.getElementById("buy-result");
+      if (!item || price <= 0) {
+        out.textContent = "Enter an item name and price > 0.";
+        return;
+      }
+      await withBusy(btn, async () => {
+        const res = await fetch("/api/should-i-buy", {
+          method: "POST",
+          headers: authHeaders(true),
+          body: JSON.stringify({ item, price, speak }),
+        });
+        const data = await res.json();
+        out.textContent = data.message || data.detail || "";
+        if (data.audio_base64) playAudioBase64(data.audio_base64, data.audio_codec);
+      });
+    }
+
+    async function loadBudgetsUI() {
+      const listEl = document.getElementById("budgets-list");
+      const nudgeEl = document.getElementById("budgets-nudges");
+      if (!listEl) return;
+      const res = await fetch("/api/budgets", { headers: authHeaders(false) });
+      if (!res.ok) return;
+      const data = await res.json();
+      nudgeEl.textContent = (data.nudges || []).join(" · ");
+      if (!data.budgets.length) {
+        listEl.innerHTML = `<div class="muted">No category budgets set yet.</div>`;
+        return;
+      }
+      listEl.innerHTML = data.budgets.map(b => `
+        <div class="audit-item" style="padding: 8px 10px;">
+          <div class="row" style="justify-content: space-between;">
+            <strong>${escHtml(b.category)}</strong>
+            <span style="font-variant-numeric:tabular-nums;">₹${b.spent} / ₹${b.monthly_limit} (${b.pct_used}%)</span>
+          </div>
+          <div class="muted" style="font-size: 0.78rem;">Remaining: ₹${b.remaining}</div>
+        </div>
+      `).join("");
+    }
+
+    async function saveBudgetUI(btn) {
+      const cat = document.getElementById("bud-cat").value.trim();
+      const lim = Number(document.getElementById("bud-limit").value || 0);
+      if (!cat || lim <= 0) return;
+      await withBusy(btn, async () => {
+        await fetch("/api/budgets", {
+          method: "PUT",
+          headers: authHeaders(true),
+          body: JSON.stringify({ category: cat, monthly_limit: lim }),
+        });
+        document.getElementById("bud-cat").value = "";
+        document.getElementById("bud-limit").value = "";
+        await loadBudgetsUI();
+      });
+    }
+
+    async function loadAlertsUI() {
+      const sumEl = document.getElementById("alerts-summary");
+      const listEl = document.getElementById("alerts-list");
+      if (!sumEl) return;
+      const res = await fetch("/api/alerts/subscriptions", { headers: authHeaders(false) });
+      if (!res.ok) return;
+      const data = await res.json();
+      sumEl.textContent = data.summary || "";
+      listEl.innerHTML = (data.explanations || []).map(e => `<div class="audit-item" style="padding:8px 10px;">${escHtml(e)}</div>`).join("");
+    }
+
+    async function importStatementPDF(btn) {
+      const f = document.getElementById("stmt-file").files[0];
+      const st = document.getElementById("stmt-status");
+      if (!f) {
+        st.textContent = "Choose a bank or UPI statement PDF first.";
+        return;
+      }
+      await withBusy(btn, async () => {
+        st.textContent = "Parsing statement with Sarvam Vision...";
+        const form = new FormData();
+        form.append("file", f);
+        const res = await fetch("/api/statements/import", {
+          method: "POST",
+          headers: authHeaders(false),
+          body: form,
+        });
+        const data = await res.json();
+        if (res.ok) {
+          st.textContent = `Imported ${data.imported} new transactions (skipped ${data.skipped_duplicates} duplicates).`;
+          await refreshAfterBillMutation();
+          await loadMonthlyStats();
+        } else {
+          st.textContent = data.detail || "Statement import failed.";
+        }
+      });
+    }
+
+    async function applyDynamicLanguage() {
+      const lang = (document.getElementById("prof-lang") && document.getElementById("prof-lang").value) || "auto";
+      if (lang === "auto" || lang === "en-IN") return;
+      const ids = ["ask-title", "monthly-stats-title"];
+      const originals = ids.map(id => document.getElementById(id)?.textContent || "");
+      const res = await fetch("/api/translate-ui", {
+        method: "POST",
+        headers: authHeaders(true),
+        body: JSON.stringify({ texts: originals, target_language_code: lang }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      (data.translations || []).forEach((tr, idx) => {
+        const el = document.getElementById(ids[idx]);
+        if (el && tr) el.textContent = tr;
       });
     }
 
