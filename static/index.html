@@ -922,16 +922,8 @@
 
       </div>
 
-      <!-- REVIEWS VIEW (Opened from Top Bar Bell icon: Pending Reviews + Alerts) -->
+      <!-- REVIEWS VIEW (Opened from Top Bar Bell icon: Alerts on top + Pending Reviews) -->
       <div id="reviews-view" class="hidden" style="display: grid; gap: 16px;">
-        <section class="card">
-          <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
-            <h2 style="margin: 0;">Pending Reviews &amp; Decisions</h2>
-            <span id="review-window-badge" class="badge">Daily review</span>
-          </div>
-          <div id="pending-reviews-list" class="muted">No items pending review.</div>
-        </section>
-
         <section class="card" id="alerts-card">
           <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
             <h2 style="margin: 0;">Subscription &amp; Price-Rise Alerts</h2>
@@ -939,6 +931,14 @@
           </div>
           <div id="alerts-summary" class="muted" style="margin-bottom: 8px;">Checking repeat charges &amp; price rises...</div>
           <div id="alerts-list"></div>
+        </section>
+
+        <section class="card">
+          <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+            <h2 style="margin: 0;">Pending Reviews &amp; Decisions</h2>
+            <span id="review-window-badge" class="badge">Daily review</span>
+          </div>
+          <div id="pending-reviews-list" class="muted">No items pending review.</div>
         </section>
       </div>
 
