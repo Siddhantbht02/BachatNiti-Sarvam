@@ -402,8 +402,10 @@
     @media (max-width: 640px) {
       .container { gap: 14px; }
       .card { padding: 16px 14px; }
-      .header-card { padding: 14px; }
-      .header-card > .row { flex-wrap: wrap !important; gap: 10px; }
+      .header-card { padding: 12px; }
+      .header-card > .row { flex-wrap: nowrap !important; gap: 6px; }
+      .header-card h1 { font-size: 1.05rem; white-space: nowrap; }
+      .header-card .row > button { flex: 0 0 auto !important; padding: 6px 8px !important; min-height: 36px !important; }
       .ledger-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
       .ledger-val { font-size: 1.08rem; }
       .ledger-lbl { font-size: 0.72rem; }
